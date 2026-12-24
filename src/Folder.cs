@@ -1,0 +1,80 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+
+namespace Yanzi
+{
+    /// <summary>What a folder window is about, straight from the folder: its list on the screen only holds the rows that fit, and sizes are rounded there.</summary>
+    static class Folder
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Info { public IntPtr Icon; public int Index; public uint Attributes; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string Type; }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHGetFileInfoW")] static extern IntPtr About(string path, uint attributes, ref Info info, uint size, uint flags);
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, EntryPoint = "StrCmpLogicalW")] static extern int Order(string a, string b);
+        public sealed class Natural : IComparer<string> { public int Compare(string a, string b) { return Order(a, b); } }
+
+        [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IServices { [PreserveSig] int QueryService(ref Guid service, ref Guid kind, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+        [ComImport, Guid("00000114-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IOleWindow { [PreserveSig] int GetWindow(out IntPtr window); [PreserveSig] int ContextSensitiveHelp(bool enter); }
+
+        /// <summary>The folder view a window shows. One window can hold several tabs, each with a view of its own, and only one of them is in front. Null when it shows no folder.</summary>
+        public static dynamic View(IntPtr window)
+        {
+            IntPtr tab = Native.FindWindowEx(window, IntPtr.Zero, "ShellTabWindowClass", null); dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")), any = null;
+            foreach (dynamic w in shell.Windows())
+            {
+                if ((long)w.HWND != window.ToInt64()) continue; if (tab == IntPtr.Zero) return w; if (any == null) any = w;
+                var browser = new Guid("000214E2-0000-0000-C000-000000000046"); object o, raw = w; IntPtr h; var services = raw as IServices; if (services == null || services.QueryService(ref browser, ref browser, out o) != 0) continue; var mine = o as IOleWindow; if (mine != null && mine.GetWindow(out h) == 0 && h == tab) return w;
+            }
+            return any;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex shots = new System.Text.RegularExpressions.Regex(@"^\.(jpe?g|png|bmp|gif|tiff?)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        /// <summary>How many points wide and high a picture is, from its first bytes. Null when it cannot be told.</summary>
+        static System.Drawing.Size? Measure(string path)
+        {
+            try { using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var i = System.Drawing.Image.FromStream(f, false, false)) return i.Size; }
+            catch (ArgumentException) { } catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ExternalException) { } return null;
+        }
+
+        /// <summary>The list as the window shows it, with the exact size in one more column, and in two more how wide and high the pictures are.</summary>
+        public static List<string[]> List(string folder, bool sizes = true)
+        {
+            var wide = new List<System.Drawing.Size?> { null }; long t = Clock.Ms;
+            var o = new List<string[]> { new[] { "名称", "修改日期", "类型", "大小", "字节" } }; var kinds = new Dictionary<string, string>(); bool all = false; try { all = Equals(Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "Hidden", 0), 1); } catch (IOException) { }
+            foreach (var x in new DirectoryInfo(folder).EnumerateFileSystemInfos().Where(x => all ? (x.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != (FileAttributes.Hidden | FileAttributes.System) : (x.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0).OrderBy(x => x is FileInfo).ThenBy(x => x.Name, new Natural()))
+            {
+                var file = x as FileInfo; string end = file == null ? "\\" : x.Extension.ToLowerInvariant(), kind; if (!kinds.TryGetValue(end, out kind)) { var i = new Info(); About(file == null ? "x" : "x" + end, file == null ? 0x10u : 0x80u, ref i, (uint)Marshal.SizeOf(typeof(Info)), 0x410); kinds[end] = kind = i.Type ?? ""; }
+                wide.Add(sizes && file != null && shots.IsMatch(end) && Clock.Ms - t < 3000 ? Measure(x.FullName) : null); o.Add(new[] { x.Name, x.LastWriteTime.ToString("g", CultureInfo.CurrentCulture), kind, file == null ? "" : ((file.Length + 1023) / 1024).ToString("N0", CultureInfo.InvariantCulture) + " KB", file == null ? "" : file.Length.ToString(CultureInfo.InvariantCulture) });
+            }
+            if (wide.Any(x => x != null)) for (int i = 0; i < o.Count; i++) o[i] = o[i].Concat(i == 0 ? new[] { "宽", "高" } : wide[i] == null ? new[] { "", "" } : new[] { wide[i].Value.Width.ToString(CultureInfo.InvariantCulture), wide[i].Value.Height.ToString(CultureInfo.InvariantCulture) }).ToArray();
+            return o;
+        }
+
+        /// <summary>Looks for files and folders by name, however deep they lie: the very name first, then the name without its ending, then names that contain it. all: false when there was more than could be looked through.</summary>
+        public static List<string> Find(string root, string name, out bool all)
+        {
+            var o = new List<string>[] { new List<string>(), new List<string>(), new List<string>() }; name = name.Trim().TrimEnd('\\'); bool open = name.IndexOfAny(new[] { '*', '?' }) >= 0; var like = open ? new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(name).Replace("\\*", ".*").Replace("\\?", ".") + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) : null;
+            var next = new Queue<string>(); next.Enqueue(root); int seen = 0; long t = Clock.Ms; all = true;
+            while (next.Count > 0)
+            {
+                string at = next.Dequeue(); IEnumerable<FileSystemInfo> inside; try { inside = new DirectoryInfo(at).EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); } catch (UnauthorizedAccessException) { continue; } catch (IOException) { continue; } catch (System.Security.SecurityException) { continue; }
+                foreach (var x in inside)
+                {
+                    if (++seen > 400000 || Clock.Ms - t > 12000) { all = false; next.Clear(); break; } bool folder = (x.Attributes & FileAttributes.Directory) != 0; if (folder && (x.Attributes & FileAttributes.ReparsePoint) == 0) next.Enqueue(x.FullName);
+                    if (open ? like.IsMatch(x.Name) : string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) o[0].Add(x.FullName); else if (!open && string.Equals(Path.GetFileNameWithoutExtension(x.Name), name, StringComparison.OrdinalIgnoreCase)) o[1].Add(x.FullName); else if (!open && x.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) o[2].Add(x.FullName);
+                }
+            }
+            return o.FirstOrDefault(x => x.Count > 0) ?? o[0];
+        }
+
+        /// <summary>Opens the properties of the folder a window shows. The window does it itself, so they stay open like any others. False when it is no folder.</summary>
+        public static bool Properties(IntPtr window)
+        {
+            try { dynamic w = View(window); if (w != null) { w.Document.Folder.Self.InvokeVerb("properties"); return true; } }
+            catch (Exception e) { Trace.WriteLine("folder: " + e.Message); } return false;
+        }
+    }
+}

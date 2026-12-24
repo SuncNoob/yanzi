@@ -1,0 +1,11 @@
+# made by building
+yanzi.exe
+yanzi.new.exe
+UIA.dll
+
+# made by using it: the address, the key, and pictures of what was on the screen
+address.txt
+settings.json
+key.bin
+routes.jsonl
+runs/
