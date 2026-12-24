@@ -40,6 +40,10 @@ powershell -ExecutionPolicy Bypass -File tests\all.ps1
 - 每次任务的画面和步骤记在 `runs`，里面可能有你的内容，发给别人之前先看一眼。
 - 开发时可以用环境变量 `WUYING_AI_URL` 和 `WUYING_AI_KEY` 代替设置窗口。燕子打开的程序会继承它们，多人共用的机器上不要这样用。
 
+## 许可证
+
+[MIT](LICENSE)
+
 ## In English
 
-yanzi ("swallow") is a computer-use agent for Windows. It reads the screen through the accessibility interface, lets the model write short action lines that run while the next one is still being written, does all copying and arithmetic itself, and verifies every step. It works with any OpenAI-compatible gateway, builds with the C# compiler that ships with Windows, and has no dependencies. The interface and the prompts are in Chinese; the code comments are in English.
+yanzi ("swallow") is a computer-use agent for Windows. It reads the screen through the accessibility interface, lets the model write short action lines that run while the next one is still being written, does all copying and arithmetic itself, and verifies every step. It works with any OpenAI-compatible gateway, builds with the C# compiler that ships with Windows, and has no dependencies. The interface and the prompts are in Chinese; the code comments are in English. MIT licensed.
