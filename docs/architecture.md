@@ -20,22 +20,16 @@
 
 ```mermaid
 flowchart TB
-  you["你：一句要做的事"] --> pilot
-  subgraph pc["这台 Windows"]
-    eye["眼 Eye<br/>每秒约 20 帧，看画面动没动"] --> pilot
-    reader["读屏 Reader<br/>名字、位置、整张表格"] --> pilot
-    pilot["调度 Pilot<br/>一行一个动作"] --> body["手 Body<br/>鼠标、键盘、文件"]
-    pilot --> sheets["算 Sheets<br/>统计、比较、成批改写"]
-    body -->|"做成了没有"| pilot
-    sheets -->|"准确的值"| pilot
-  end
-  subgraph gw["你填的模型网关"]
-    fast["快模型<br/>看屏幕，写接着的几步"]
-    deep["大模型<br/>写计划，判断，检查结果"]
-  end
-  pilot <--> fast
-  pilot <--> deep
+  fast["快模型<br/>看屏幕，写动作"] <--> pilot
+  you["你<br/>一句要做的事"] --> pilot
+  deep["大模型<br/>计划、判断、检查"] <--> pilot
+  pilot["调度：Pilot<br/>一行一个动作"]
+  pilot <--> see["看：Eye、Reader<br/>画面、名字、表格"]
+  pilot <--> body["动手：Body<br/>做一步，核对一步"]
+  pilot <--> sheets["算：Sheets<br/>统计、比较、改写"]
 ```
+
+两个模型在你填的网关上，其余都在这台 Windows 上。
 
 ## 一次任务怎么走
 
@@ -73,7 +67,7 @@ save C:\a\和.txt
 done
 ```
 
-一共 34 种动作，写法在 `Grammar.cs`，给模型的规则在 `Pilot.cs` 开头。漏了换行、把整行清单抄进来这类小毛病，程序认得出来。
+一共 35 种动作，写法在 `Grammar.cs`，给模型的规则在 `Pilot.cs` 开头。漏了换行、把整行清单抄进来这类小毛病，程序认得出来。
 
 ### 2. 能同时做的不排队
 
@@ -168,7 +162,7 @@ done
 | kimi-k3.1-pro + qwen3.7-plus | 7 道里 7 道，更早一版是 6 道 | 8.9 秒 |
 | deepseek-v4-pro + qwen3.7-flash | 28 道里 23 道 | 28.0 秒 |
 
-DeepSeek 那一组测试时，网关没有把图片交给大模型：盲答不做了，检查也只能看文字，所以错得更多，也更难发现。
+DeepSeek 那一组里，大模型看不到图片。这时盲答不做，最后的检查也交给快模型，等于做事的那个自己查自己，错得更多，也更难发现。大模型最好选能看图片的。
 
 ## 已知的不足
 
