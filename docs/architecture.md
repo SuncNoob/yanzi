@@ -22,11 +22,11 @@
 flowchart TB
   fast["快模型<br/>看屏幕，写动作"] <--> pilot
   you["你<br/>一句要做的事"] --> pilot
-  deep["大模型<br/>计划、判断、检查"] <--> pilot
+  deep["大模型<br/>计划和检查"] <--> pilot
   pilot["调度：Pilot<br/>一行一个动作"]
-  pilot <--> see["看：Eye、Reader<br/>画面、名字、表格"]
-  pilot <--> body["动手：Body<br/>做一步，核对一步"]
-  pilot <--> sheets["算：Sheets<br/>统计、比较、改写"]
+  pilot <--> see["看：Reader<br/>画面和表格"]
+  pilot <--> body["动手：Body<br/>做完就核对"]
+  pilot <--> sheets["算：Sheets<br/>统计和改写"]
 ```
 
 两个模型在你填的网关上，其余都在这台 Windows 上。
