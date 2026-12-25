@@ -10,15 +10,23 @@ namespace Yanzi
     /// <summary>Whatever is changed on the disk for a wish is written down here, so that one press puts it all back. Nothing in here ever throws away what the person has done since.</summary>
     static class Undo
     {
-        sealed class Step { public char How; public string From, To, Kept; public long Size; public DateTime At; public Func<bool> Again; public DateTime Was; public string Aside; }       // m moved, n new, w written over, b put into the bin, t words in a window
-        static readonly object door = new object(); static List<Step> steps = new List<Step>(); static string store;
+        internal sealed class Step { public char How; public string From, To, Kept; public long Size; public DateTime At; public Func<bool> Again; public DateTime Was; public string Aside; }       // m moved, n new, w written over, b put into the bin, t words in a window
+        /// <summary>The changes of one job. While another one is done it is put aside, and taken up again with it.</summary>
+        public sealed class Book { internal List<Step> Steps = new List<Step>(); internal string Store; }
+        static readonly object door = new object(); static Book book = new Book(); static List<Step> steps { get { return book.Steps; } set { book.Steps = value; } } static string store { get { return book.Store; } set { book.Store = value; } }
+        /// <summary>The book that is written in just now.</summary>
+        public static Book Open { get { lock (door) return book; } set { lock (door) book = value ?? new Book(); } }
+        static T In<T>(Book b, Func<T> what) { lock (door) { var was = book; book = b ?? was; try { return what(); } finally { book = was; } } }
+        public static List<string> FilesIn(Book b) { return b == null ? new List<string>() : In(b, () => Files()); }
+        public static int CountIn(Book b) { return b == null ? 0 : In(b, () => Count); }
+        public static string BackIn(Book b) { return b == null ? "没有可以还原的" : In(b, () => Back()); }
 
         /// <summary>A new wish. What came before stays as it is from here on.</summary>
         public static void Begin()
         {
             lock (door)
             {
-                steps = new List<Step>(); store = Path.Combine(Access.Folder, "undo", DateTime.Now.ToString("MMdd-HHmmss-fff")); try { string all = Path.GetDirectoryName(store); if (Directory.Exists(all)) foreach (var old in new DirectoryInfo(all).GetDirectories().OrderByDescending(d => d.Name).Skip(8)) old.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                book = new Book(); store = Path.Combine(Access.Folder, "undo", DateTime.Now.ToString("MMdd-HHmmss-fff")); try { string all = Path.GetDirectoryName(store); if (Directory.Exists(all)) foreach (var old in new DirectoryInfo(all).GetDirectories().OrderByDescending(d => d.Name).Skip(20)) old.Delete(true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
 
@@ -30,6 +38,7 @@ namespace Yanzi
         public static int Moves { get { lock (door) return steps.Count(s => s.How == 'm'); } }
         /// <summary>What was moved for this wish: from where, to where.</summary>
         public static List<KeyValuePair<string, string>> Went() { lock (door) return steps.Where(s => s.How == 'm').Select(s => new KeyValuePair<string, string>(s.From, s.To)).ToList(); }
+        public static List<KeyValuePair<string, string>> WentIn(Book b) { return b == null ? new List<KeyValuePair<string, string>>() : In(b, () => Went()); }
         /// <summary>Whether it was not there before this wish, under this name or the one it had first.</summary>
         public static bool New(string path) { lock (door) { for (int i = steps.Count - 1; i >= 0; i--) if (steps[i].How != 't' && string.Equals(steps[i].To, path, StringComparison.OrdinalIgnoreCase)) { if (steps[i].How == 'n') return true; if (steps[i].How == 'm') path = steps[i].From; } return false; } }
         public static void Binned(string path) { Add(new Step { How = 'b', From = path }); }

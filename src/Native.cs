@@ -42,14 +42,17 @@ namespace Yanzi
         [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd); [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint what);       // 1: no other program can put its window in front, 2: they can again
         [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd, int cmd);
         [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
+        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
         [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+        [StructLayout(LayoutKind.Sequential)] public struct IOCOUNTERS { public ulong reads, writes, others, read, written, other; }
+        [DllImport("kernel32.dll")] public static extern bool GetProcessIoCounters(IntPtr process, out IOCOUNTERS c);
         [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -62,6 +65,7 @@ namespace Yanzi
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct SHFILEOPSTRUCT { public IntPtr window; public uint func; public string from, to; public ushort flags; public bool aborted; public IntPtr names; public string title; }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern void SHChangeNotify(int what, uint flags, string one, string two);
         [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
@@ -77,6 +81,15 @@ namespace Yanzi
         [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref CURSORINFO c);
         [DllImport("user32.dll")] public static extern IntPtr LoadCursor(IntPtr module, IntPtr id);
         [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hwnd);
+
+        public delegate void WinEventProc(IntPtr hook, uint what, IntPtr window, int thing, int child, uint thread, uint at);
+        [DllImport("user32.dll")] public static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, WinEventProc f, uint pid, uint thread, uint flags);
+        [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
+        [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint ms);
+        [StructLayout(LayoutKind.Sequential)] public struct POWERTHROTTLING { public uint version, control, state; }
+        [DllImport("kernel32.dll")] public static extern bool SetProcessInformation(IntPtr process, int what, ref POWERTHROTTLING s, int size);
+        [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+        [DllImport("msvcrt.dll", CallingConvention = CallingConvention.Cdecl)] public static extern unsafe int memcmp(void* a, void* b, UIntPtr n);
 
         public delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
         [DllImport("user32.dll")] public static extern IntPtr SetWindowsHookEx(int id, HookProc f, IntPtr module, uint thread);
@@ -176,9 +189,11 @@ namespace Yanzi
         public static bool Notice(Win w) { return w.Popup && w.App != "yanzi" && w.Class != "#32768" && (long)w.Box.Width * w.Box.Height < 140000 && (Native.GetWindowLongPtr(w.Handle, -20).ToInt64() & 0x88) == 0x88 || string.Equals(w.App, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) && (w.Title == "新通知" || w.Title.Equals("New notification", StringComparison.OrdinalIgnoreCase)); }
         public static bool Bar(Win w) { return w.Class == "Shell_TrayWnd" || w.Class == "Shell_SecondaryTrayWnd"; }
 
-        /// <summary>Brings a window to the front; Windows only allows this right after input from the same program.</summary>
+        public static uint Card8;       // the thread that our own card lives on
+        /// <summary>Brings a window to the front; Windows only allows this right after input from the same program. While they are writing on our card nothing comes in front of it: that waits until they are done.</summary>
         public static bool Raise(IntPtr h)
         {
+            if (Person.Held && Card8 != 0 && Native.GetCurrentThreadId() != Card8) Person.Lets();
             if (Native.IsIconic(h)) Native.ShowWindow(h, 9);
             if (Native.GetForegroundWindow() == h) return true;
             Hand.Nudge();

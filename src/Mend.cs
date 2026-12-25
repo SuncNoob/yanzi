@@ -24,10 +24,44 @@ namespace Yanzi
         /// <summary>A window that lets one choose between 百分比 and 像素 takes 400 for either. Which one is meant stands in the goal or in the step.</summary>
         void Unit9(Act a, Outcome o)
         {
+            if (Counts8()) return;
             var n = Regex.Match(a.Text ?? "", @"^\s*(?<n>\d[\d.,]{0,12})\s*(?<u>\D{0,8})$"); if (!n.Success) return; var here = reader.Read(900).Items.Where(i => i.Kind == "单选" && !i.Disabled).ToList(); if (here.Count < 2) return; string want = null, words = n.Groups["u"].Value.Trim(), num = Regex.Escape(n.Groups["n"].Value);
             foreach (var u in units9) { if (!here.Any(i => Regex.IsMatch(i.Name.Trim(), u[0], RegexOptions.IgnoreCase))) continue; if (words.Length > 0 ? Regex.IsMatch(words, "^" + u[1], RegexOptions.IgnoreCase) : Regex.IsMatch(Goal ?? "", @"(?<![\d.])" + num + @"(?![\d.])\s*(?:(?:[x×*＊乘]|，|,|、|宽|高|长|和|\s)+\s*\d[\d.]*)?\s*(?:个)?\s*" + u[1], RegexOptions.IgnoreCase) || Regex.IsMatch(Goal ?? "", @"\d\s*(?:[x×*＊乘]\s*)" + num + @"\s*(?:个)?\s*" + u[1], RegexOptions.IgnoreCase)) { if (want != null) return; want = u[0]; } }
             if (words.Length > 0 && want != null) a.Text = n.Groups["n"].Value; if (want == null) return; var it = here.First(i => Regex.IsMatch(i.Name.Trim(), want, RegexOptions.IgnoreCase)); if (it.On) return;
             var was = eye.Now(); Hand.Click(Aim(it), false, 1, null); eye.Settle(was, 260, 90, 900); Add(o, "要的是" + it.Name.Trim() + "，先选了「" + it.Name.Trim() + "」"); filled9.Clear();
+        }
+
+        static bool Counts8() { string t = Windows.Describe(Native.GetForegroundWindow()).Title; return t == "计算器" || t == "Calculator"; }
+        internal static readonly Regex source8 = new Regex(@"^(?:(?:转换自|Convert(?:s)? from)\s+(?<v>-?[\d.,]+(?:E[+-]?\d+)?)\s+(?<u>\S.*)|从\s*(?<v>-?[\d.,]+(?:E[+-]?\d+)?)\s*(?<u>\S.*?)\s*转换)$", RegexOptions.IgnoreCase);
+        static readonly Regex amount8 = new Regex(@"^(?<n>[-−]?\d[\d,]*(?:\.\d+)?)\s*(?<u>[^\d\s][^\d]{0,14})?$"), field8 = new Regex(@"^(?:从|输入|源|原|被?换算|转换|要换算|要转换|待换算|待转换|第一个|上面|左边|左侧|from|input|value)?的?(?:数?值|数字|数量|数|框)?$", RegexOptions.IgnoreCase);
+
+        /// <summary>fill 英里 = 26.2 in the converter of the calculator. The unit is no field of its own: it says in what the number is given. So the unit is chosen when it is another one, and the number is typed in.</summary>
+        /// <summary>Whether the converter is in front and this is a number for it.</summary>
+        public bool Measures8(Act a) { return Counts8() && amount8.IsMatch((a.Text ?? "").Trim()) && reader.Read(900).Items.Any(i => source8.IsMatch(Bald(i.Name))); }
+
+        bool Measured8(Act a, Frame before, Outcome o)
+        {
+            if (!Counts8()) return false; var n = amount8.Match((a.Text ?? "").Trim()); if (!n.Success) return false; Func<Item> line = () => reader.Read(900).Items.FirstOrDefault(i => source8.IsMatch(Bald(i.Name))); var from = line(); if (from == null) return false;
+            string name = Regex.Replace(a.Target.Trim(' ', '「', '」', '"'), @"(?<=.)\s*(?:的\s*)?(?:数?值|数字|数量|输入框?)$", "").Trim(); if (numbered.IsMatch(name) || spot.IsMatch(name)) return false; string unit = field8.IsMatch(name) || Regex.IsMatch(name, "单位|单元|unit", RegexOptions.IgnoreCase) ? n.Groups["u"].Value.Trim() : name;
+            if (unit.Length > 0 && Key(unit) != Key(source8.Match(Bald(from.Name)).Groups["u"].Value))
+            {
+                var items = reader.Read(900).Items; var lists = items.Where(i => i.Kind == "下拉框" && !i.Disabled).OrderBy(i => i.Box.Y).ThenBy(i => i.Box.X).ToList(); var list = lists.FirstOrDefault(i => Regex.IsMatch(i.Name, "输入|源|input|from", RegexOptions.IgnoreCase)) ?? lists.FirstOrDefault(); if (list == null) return false;
+                Pick8(Aim(list), list, unit, items, before, o); eye.Rest(64, 600); for (long t = Clock.Ms; (from = line()) == null && Clock.Ms - t < 900; ) Nap.Till(40); if (from == null) throw new Miss("选好了单位，没有看到要填数的地方");
+            }
+            string want = n.Groups["n"].Value.Replace(",", "").Replace('−', '-'); decimal num = decimal.Parse(want, System.Globalization.CultureInfo.InvariantCulture); Func<bool> shows = () => { var i = line(); decimal v; return i != null && decimal.TryParse(source8.Match(Bald(i.Name)).Groups["v"].Value.Replace(",", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v == num; };
+            for (int tries = 0; tries < 2 && !shows(); tries++)
+            {
+                Hand.Click(from.Center, false, 1, null); Nap.Fixed(40); var clear = reader.Read(900).Items.FirstOrDefault(i => i.Kind == "按钮" && Regex.IsMatch(Bald(i.Name), "^(?:清除条目|清除|Clear entry|Clear)$", RegexOptions.IgnoreCase)); if (clear != null) Hand.Click(Aim(clear), false, 1, null); else Hand.Press("esc"); Nap.Fixed(30);
+                Hand.PlainLetters(); Hand.Type(want.TrimStart('-')); if (want[0] == '-') Hand.Press("f9"); for (long t = Clock.Ms; Clock.Ms - t < 900 && !shows(); ) Nap.Till(30);
+            }
+            var now = line(); if (!shows()) throw new Miss("数没有填进去，现在是「" + (now == null ? "" : Bald(now.Name)) + "」"); var made = reader.Read(900).Items.Select(i => Bald(i.Name)).FirstOrDefault(x => converted.IsMatch(x) && !source8.IsMatch(x)); Add(o, "现在是「" + Bald(now.Name) + "」" + (made == null ? "" : "「" + made + "」")); return true;
+        }
+
+        /// <summary>get 公里, and the converter shows another unit: it is chosen first. False when there is no such unit.</summary>
+        bool Into8(string unit)
+        {
+            if (!Counts8() || !Regex.IsMatch(unit, @"^[^\s\d「」{}=]{1,14}$")) return false; var items = reader.Read(900).Items; if (!items.Any(i => source8.IsMatch(Bald(i.Name)))) return false; var list = items.FirstOrDefault(i => i.Kind == "下拉框" && !i.Disabled && Regex.IsMatch(i.Name, "输出|目标|output|\\bto\\b", RegexOptions.IgnoreCase)); if (list == null) return false;
+            try { if (!Pick8(Aim(list), list, unit, items, eye.Now(), new Outcome())) return false; } catch (Miss) { return false; } eye.Rest(64, 600); for (long t = Clock.Ms; Clock.Ms - t < 600 && !reader.Read(900).Items.Any(i => { var m = converted.Match(Bald(i.Name)); return m.Success && Key(m.Groups["u"].Value) == Key(unit); }); ) Nap.Till(30); return true;
         }
 
         readonly List<string[]> filled9 = new List<string[]>(); IntPtr where9; bool tied9;
@@ -35,12 +69,12 @@ namespace Yanzi
         void Held9(Act a, Outcome o)
         {
             if (tied9) return; IntPtr w = Native.GetForegroundWindow(); if (w != where9) { filled9.Clear(); where9 = w; } string name = (a.Target ?? "").Trim(), value = (a.Text ?? "").Trim(); if (name.Length == 0 || !Regex.IsMatch(value, @"^\d[\d.,]{0,12}$")) return;
-            var before = filled9.Where(f => f[0] != name).ToList(); filled9.RemoveAll(f => f[0] == name); filled9.Add(new[] { name, value }); if (before.Count == 0) return; Thread.Sleep(120); Func<string, string> now = n => { var it = Named(n, 200, false, true); return it == null ? null : (it.Value ?? "").Trim(); };
+            var before = filled9.Where(f => f[0] != name).ToList(); filled9.RemoveAll(f => f[0] == name); filled9.Add(new[] { name, value }); if (before.Count == 0) return; Nap.Fixed(120); Func<string, string> now = n => { var it = Named(n, 200, false, true); return it == null ? null : (it.Value ?? "").Trim(); };
             var lost = before.Select(f => new { f, v = now(f[0]) }).Where(x => x.v != null && Regex.IsMatch(x.v, @"^\d[\d.,]{0,12}$") && x.v != x.f[1]).ToList(); if (lost.Count == 0) return;
             var tie = reader.Read(900).Items.FirstOrDefault(i => !i.Words && Regex.IsMatch(i.Name, "纵横比|长宽比|宽高比|aspect", RegexOptions.IgnoreCase) && i.Turned != 0); if (tie == null) { o.Break = true; Add(o, "填了这一个以后，「" + lost[0].f[0] + "」变成了 " + lost[0].v + "，不再是刚才填的 " + lost[0].f[1]); return; }
             tied9 = true; try
             {
-                var was = eye.Now(); Hand.Click(tie.Center, false, 1, null); eye.Settle(was, 260, 90, 900); foreach (var f in before.Concat(new[] { new[] { name, value } }).ToList()) Carry(new Act { Verb = "fill", Target = f[0], Text = f[1], Raw = "fill " + f[0] + " = " + f[1] }, eye.Now()); Thread.Sleep(120);
+                var was = eye.Now(); Hand.Click(tie.Center, false, 1, null); eye.Settle(was, 260, 90, 900); foreach (var f in before.Concat(new[] { new[] { name, value } }).ToList()) Carry(new Act { Verb = "fill", Target = f[0], Text = f[1], Raw = "fill " + f[0] + " = " + f[1] }, eye.Now()); Nap.Fixed(120);
                 string last = now(name); bool held = lost.All(x => now(x.f[0]) == x.f[1]) && (last == null || last == value); if (!held) o.Break = true; Add(o, "这两格会互相带动，所以关掉了「" + Yanzi.Scene.Cut(tie.Name, 20) + "」" + (held ? "，" + string.Join("，", before.Concat(new[] { new[] { name, value } }).Select(f => f[0] + " 是 " + f[1])) : "，但还是没有填对，看一眼"));
             }
             finally { tied9 = false; }

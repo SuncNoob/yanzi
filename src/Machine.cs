@@ -31,6 +31,14 @@ namespace Yanzi
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, uint n, ref SCREEN s, uint flags);
 
         static readonly Regex starts = new Regex("开机|自启|自动启动|启动项|开机启动|startup", RegexOptions.IgnoreCase), runs = new Regex("正在运行|运行(?:中|着)|进程|后台|占用|process", RegexOptions.IgnoreCase), has = new Regex("装(?:了|过|的|好).*(?:软件|程序|应用)|(?:软件|程序|应用)(?:列表|清单)|installed", RegexOptions.IgnoreCase), net = new Regex("网络|网速|联网|上网|wi-?fi|network", RegexOptions.IgnoreCase), late = new Regex("最近.*(?:文件|文档|东西)|recent", RegexOptions.IgnoreCase), loud = new Regex("^(?:电脑|系统|这台电脑|现在)?的?(?:声音|音量|扬声器|喇叭|耳机|麦克风|话筒)(?:设置|状态|情况|设备)?$|^sound$|^volume$", RegexOptions.IgnoreCase), inked = new Regex("打印机|打印队列|打印任务|printer", RegexOptions.IgnoreCase), self = new Regex("^(?:我?(?:这|本)台?)?(?:电脑|本机|计算机|机器|系统)(?:的|自己的)?(?:配置|信息|情况|硬件|状态|参数)?$|^(?:硬件|配置|电脑配置|系统信息|显卡|内存|处理器)$");
+        [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "StrFormatByteSizeW")] static extern IntPtr Sized8(long bytes, StringBuilder into, int most);
+        /// <summary>What is left on a drive, written the way the Explorer writes it. Null when there is no such drive.</summary>
+        public static string Left8(char letter)
+        {
+            try { var d = new DriveInfo(char.ToUpperInvariant(letter) + ":\\"); if (!d.IsReady) return null; var s = new StringBuilder(64); return Sized8(d.TotalFreeSpace, s, 64) == IntPtr.Zero ? null : s.ToString(); }
+            catch (IOException) { return null; } catch (UnauthorizedAccessException) { return null; } catch (ArgumentException) { return null; }
+        }
+
         /// <summary>What is meant by "read 开机启动项". Null when it is none of these.</summary>
         public static Func<Stock> About(string what)
         {

@@ -54,10 +54,10 @@ namespace Yanzi
             for (int tries = 0; tries < 3 && Reads(h) != want.Date; tries++)
             {
                 Native.RECT r; if (!Native.GetWindowRect(h, out r)) return ""; int high = r.B - r.T; bool tick = (Native.GetWindowLongPtr(h, -16).ToInt64() & 2) != 0;       // a box to tick stands in front of the date in some of them
-                Hand.PlainLetters(); Hand.Click(new Point(r.L + (tick ? high : 0) + Math.Max(6, high / 3), (r.T + r.B) / 2), false, 1, null); Thread.Sleep(90 + 120 * tries); int at = 0;
-                Action<char, string> put = (part, figures) => { int to = order.IndexOf(part); for (; at < to; at++) { Hand.Press("right"); Thread.Sleep(25); } for (; at > to; at--) { Hand.Press("left"); Thread.Sleep(25); } Hand.Type(figures); Thread.Sleep(50); };
+                Hand.PlainLetters(); Hand.Click(new Point(r.L + (tick ? high : 0) + Math.Max(6, high / 3), (r.T + r.B) / 2), false, 1, null); Nap.For(90 + 120 * tries); int at = 0;
+                Action<char, string> put = (part, figures) => { int to = order.IndexOf(part); for (; at < to; at++) { Hand.Press("right"); Nap.For(25); } for (; at > to; at--) { Hand.Press("left"); Nap.For(25); } Hand.Type(figures); Nap.For(50); };
                 put('d', "01"); put('M', want.Month.ToString("00")); put('y', want.Year.ToString("0000")); put('d', want.Day.ToString("00"));       // the first of the month on the way: no month is too short for it
-                Hand.Press(at > 0 ? "left" : "right"); for (long t = Clock.Ms; Clock.Ms - t < 500 && Reads(h) != want.Date; ) Thread.Sleep(40);
+                Hand.Press(at > 0 ? "left" : "right"); for (long t = Clock.Ms; Clock.Ms - t < 500 && Reads(h) != want.Date; ) Nap.For(40);
             }
             return Reads(h) == want.Date ? null : Older.Text(h);
         }

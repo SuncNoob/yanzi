@@ -17,6 +17,12 @@ namespace Yanzi
 
         readonly List<string> outline = new List<string>(); readonly ManualResetEventSlim drawn = new ManualResetEventSlim(); int taken;       // the plan as far as it is written, whether that is all of it, and how many of its steps have been used
 
+        /// <summary>The next step of the plan, as far as it is written by now. opened: what the wish itself has opened just before.</summary>
+        Act Peek8(string opened)
+        {
+            string[] all; lock (outline) all = outline.ToArray(); var acts = all.SelectMany(Grammar.Split).Where(l => l.Trim().Length > 0 && !l.Trim().StartsWith("```", StringComparison.Ordinal)).Select(Grammar.Parse).ToList(); int k = opened == null ? taken : acts.Count > 0 && acts[0] != null && acts[0].Verb == "open" ? body.Leads(acts[0].Target) == body.Leads(opened) ? 1 : -1 : 0; return k >= 0 && k < acts.Count ? acts[k] : null;
+        }
+
         /// <summary>What is left of the plan, or null when it is still being written.</summary>
         List<Act> Left(int from)
         {

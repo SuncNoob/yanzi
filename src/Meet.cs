@@ -81,7 +81,7 @@ namespace Yanzi
         /// <summary>It works, and is kept. Whoever did this for the first time wants to see something now.</summary>
         void Met(Brain b, string told)
         {
-            try { Access.Save(door); } catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; Meet("没有存成：" + e.Message, none, "", null, new[] { "再试一次" }, true); return; } var old = brain; brain = b; if (old != null) old.Rest(); Close(); if (begun && told.StartsWith("可以用了。", StringComparison.Ordinal)) { greet = "接好了，要做什么？"; Wish(); } else Bird.Set(b.How(b.Fast).Usual > 0 ? Mood.Done : Mood.Trouble, told);
+            try { Access.Save(door); } catch (Exception e) { if (!(e is IOException || e is UnauthorizedAccessException)) throw; Meet("没有存成：" + e.Message, none, "", null, new[] { "再试一次" }, true); return; } var old = brain; brain = lead.Brain = b; if (old != null) old.Rest(); Close(); if (begun && told.StartsWith("可以用了。", StringComparison.Ordinal)) { greet = "接好了，要做什么？"; Wish(); } else Bird.Set(b.How(b.Fast).Usual > 0 ? Mood.Done : Mood.Trouble, told);
         }
         string greet;
 

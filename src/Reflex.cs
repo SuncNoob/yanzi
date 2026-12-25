@@ -15,6 +15,8 @@ namespace Yanzi
     {
         static readonly Regex polite = new Regex(@"^(?:(?:请你?|帮我|麻烦你?|先|现在)\s*)+"),
             into = new Regex(@"^(?:(?:用|使用|在)\s*)?(?:Microsoft\s*|Windows\s*(?:自带的|里的|的)?\s*)?「?(?<app>Edge|记事本|画图|文件资源管理器|资源管理器)」?\s*(?:浏览器)?\s*(?:里|中|来)?\s*(?<do>打开|整理|查看|看|把)\s*(?:文件夹|文件|网页|网址|网站|页面)?\s*(?<what>https?://\S+|[A-Za-z]:\\.+)", RegexOptions.IgnoreCase | RegexOptions.Singleline),
+            inside8 = new Regex(@"^(?:(?:用|使用)\s*(?:Windows\s*(?:自带的|里的|的)?\s*)?「?(?:文件资源管理器|资源管理器)」?\s*[，,]?\s*)?在\s*「?(?<what>[A-Za-z]:\\[^，。；、：:*?""<>|\r\n「」]*?)」?\s*(?:这个)?(?:文件夹|目录)?\s*(?:里面?|中|下面?|内)\s*(?:面)?\s*[，,]?\s*(?:新建|建|创建|再建|建立)", RegexOptions.IgnoreCase),
+            comes8 = new Regex(@"(?:写[到进入成在]|存[为成到在入]|保存(?:[为到成在])?|另存为?|导出[到为成]?|生成|新建|做成|放[到进在]|记[到进在]|汇总[到成]|整理[到成])\s*(?:一个|这个|新的?)?\s*(?:文件|文本|记事本)?\s*[「""“]?\s*$"),
             bare = new Regex(@"^(?<do>打开)\s*(?:文件夹|文件)?\s*(?<what>[A-Za-z]:\\.+)", RegexOptions.Singleline),
             program = new Regex(@"^(?:打开|启动|运行)\s*(?:Windows\s*(?:自带的|里的|的)?\s*)?(?:「(?<name>[^」]{2,16})」|(?<name>[\u4e00-\u9fff]{2,8}?)(?=里|中|的|，|,|。|（|\(|$))", RegexOptions.IgnoreCase),
             counting = new Regex(@"^(?:用|使用|在)\s*(?:Windows\s*(?:自带的|的)?\s*)?「?计算器", RegexOptions.IgnoreCase),
@@ -57,7 +59,7 @@ namespace Yanzi
         public static string Evident(string goal, out string also)
         {
             also = null;
-            string g = polite.Replace(goal.Trim(), ""); var set = settings.Match(g); if (set.Success) { string page = Asked1(g.Substring(set.Length)); if (page != null) return page; } var m = into.Match(g); if (!m.Success) m = bare.Match(g);
+            string g = polite.Replace(goal.Trim(), ""); var set = settings.Match(g); if (set.Success) { string page = Asked1(g.Substring(set.Length)); if (page != null) return page; } var in8 = inside8.Match(g); if (in8.Success && Directory.Exists(in8.Groups["what"].Value.Trim())) return "文件资源管理器 " + in8.Groups["what"].Value.Trim(); var m = into.Match(g); if (!m.Success) m = bare.Match(g);
             if (!m.Success) { if (counting.IsMatch(g)) return "计算器"; if (Regex.IsMatch(g, @"^(?:用|使用|在)\s*(?:Windows\s*(?:自带的|的)?\s*)?「?画图」?\s*(?:里|中)?\s*(?:新建|画|创建)")) return "画图"; m = program.Match(g); return m.Success && Apps.Known(m.Groups["name"].Value.Trim()) ? m.Groups["name"].Value.Trim() : null; }
             string app = m.Groups["app"].Value, what = m.Groups["what"].Value, how = m.Groups["do"].Value; var url = link.Match(what); if (url.Success) return app.Equals("Edge", StringComparison.OrdinalIgnoreCase) && how == "打开" ? "Edge " + url.Value : null;
             string path = Named(what); if (path == null) return null; bool file = File.Exists(path); string after = what.Substring(path.Length).TrimStart(' ', '\\', '」', '"');
@@ -88,7 +90,7 @@ namespace Yanzi
         public Item Offered6(string target, string text)
         {
             var front = Windows.Describe(Native.GetForegroundWindow()); if (front.Class != "#32770" || Key(text).Length < 2) return null; string name = Key(target.Trim(' ', '「', '」', '"'));
-            for (long t = Clock.Ms; ; Thread.Sleep(60))
+            for (long t = Clock.Ms; ; Nap.For(60))
             {
                 var here = reader.Read(900).Items; if (here.Any(i => (i.Kind == "输入框" || i.Kind == "下拉框") && Key(i.Name) == name)) return null; var hits = here.Where(i => i.Kind == "列表项" && !i.Disabled && Key(i.Name) == Key(text)).ToList();
                 if (hits.Count == 1) return hits[0]; if (hits.Count > 1 || Clock.Ms - t > 1500) return null;
@@ -100,8 +102,8 @@ namespace Yanzi
         public bool Plainly(string target, bool field)
         {
             string want = Key(target.Trim(' ', '「', '」', '"')); if (want.Length == 0 || numbered.IsMatch(target) || spot.IsMatch(target)) return false; string less = field ? "" : Key(sort.Replace(target.Trim(' ', '「', '」', '"'), ""));       // 文本工具 is the button 文本
-            var front = Windows.Describe(Native.GetForegroundWindow()); bool web = Web(front), far = false, menu = !web && !field && burger.IsMatch(target.Trim(' ', '「', '」', '"')); if (web && !field && leaf.IsMatch(target.Trim(' ', '「', '」', '"'))) { for (long t = Clock.Ms; Clock.Ms - t < 2500; Thread.Sleep(120)) if (stands.IsMatch(reader.Whole(1500000) ?? "")) return true; return false; }
-            for (long t = Clock.Ms; ; Thread.Sleep(80))
+            var front = Windows.Describe(Native.GetForegroundWindow()); bool web = Web(front), far = false, menu = !web && !field && burger.IsMatch(target.Trim(' ', '「', '」', '"')); if (web && !field && leaf.IsMatch(target.Trim(' ', '「', '」', '"'))) { for (long t = Clock.Ms; Clock.Ms - t < 2500; Nap.For(120)) if (stands.IsMatch(reader.Whole(1500000) ?? "")) return true; return false; }
+            for (long t = Clock.Ms; ; Nap.For(80))
             {
                 var here = reader.Read(900).Items; var hits = here.Where(i => !i.Words && !i.Disabled && i.Kind != "区域" && i.Kind != "窗口" && (i.Kind == "输入框" || i.Kind == "下拉框" || !field || i.Kind == "按钮" && showsDay.IsMatch(Bald(i.Value))) && Key(i.Name) == want).GroupBy(i => i.Center.X / 40 + "," + i.Center.Y / 24).ToList();
                 if (hits.Count == 0 && less.Length > 1 && less != want) hits = here.Where(i => !i.Words && !i.Disabled && (i.Kind == "按钮" || i.Kind == "链接" || i.Kind == "菜单项" || i.Kind == "标签页" || i.Kind == "单选" || i.Kind == "复选框") && Key(i.Name) == less).GroupBy(i => i.Center.X / 40 + "," + i.Center.Y / 24).ToList();
@@ -144,7 +146,7 @@ namespace Yanzi
         {
             path = null; if (steps.Count < 3 || steps[0].Verb != "open" || Apps.Exe(steps[0].Target.Trim()) != "notepad") return null; var to1 = steps.FirstOrDefault(x => x.Verb == "save"); string into1 = to1 == null ? "" : to1.Target.Trim(' ', '「', '」', '"'); bool csv1 = Regex.IsMatch(into1, @"\.(csv|tsv)$", RegexOptions.IgnoreCase); var b = new System.Text.StringBuilder(); int i = 1;
             try { for (; i < steps.Count; i++) if (steps[i].Verb == "type") { string note = null, t = steps[i].Text; string how1, full1 = sheets.Whole(sheets.Fill(sheets.Rowed1(Numbered(t), csv1))); if (Free) { b.Append(full1); continue; } if (csv1 && (b.Length == 0 || Topped5(b.ToString(), into1))) full1 = Laid1(t, full1, into1, out how1); string picks5 = Picked1(t, csv1, b.Length == 0, into1); if (picks5 != null) full1 = picks5; if (csv1 && full1.IndexOf('⏎') >= 0) full1 = Once5(b.ToString(), Places6(sheets.Unsigned5(full1, Heading1(into1)), Heading1(into1))); full1 = Formed(t, full1, ref note, true); if (i > 1 && steps[i - 1].Verb == "type") full1 = Broken5(b.ToString(), full1, csv1); b.Append(csv1 ? sheets.Quoted(full1) : full1); } else if (steps[i].Verb == "key" && Regex.IsMatch(steps[i].Text.Trim(), "^(enter|return)$", RegexOptions.IgnoreCase)) b.Append("\n"); else break; } catch (Miss) { return null; }
-            if (b.Length == 0 || i >= steps.Count || steps[i].Verb != "save" || steps.Skip(i + 1).Any(x => x.Verb != "done" && x.Verb != "move" && x.Verb != "copy" && x.Verb != "rename" && x.Verb != "zip" && x.Verb != "shortcut" && !(x.Verb == "key" && Regex.IsMatch(x.Text.Trim(), @"^alt\+f4$", RegexOptions.IgnoreCase)))) return null; path = steps[i].Target.Trim(' ', '「', '」', '"'); return Regex.IsMatch(path, @"^[A-Za-z]:\\.+\.(txt|csv|tsv|md|log|json|ini)$", RegexOptions.IgnoreCase) ? Even2(b.ToString()) : null;
+            if (b.Length == 0 || i >= steps.Count || steps[i].Verb != "save" || steps.Skip(i + 1).Any(x => x.Verb != "done" && x.Verb != "move" && x.Verb != "copy" && x.Verb != "rename" && x.Verb != "zip" && x.Verb != "shortcut" && x.Verb != "mkdir" && !(x.Verb == "key" && Regex.IsMatch(x.Text.Trim(), @"^alt\+f4$", RegexOptions.IgnoreCase)))) return null; path = steps[i].Target.Trim(' ', '「', '」', '"'); return Regex.IsMatch(path, @"^[A-Za-z]:\\.+\.(txt|csv|tsv|md|log|json|ini)$", RegexOptions.IgnoreCase) ? Even2(b.ToString()) : null;
         }
 
         static string Even2(string s) { return s.Replace("⏎", "\n").Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd('\n', ' '); }
@@ -164,12 +166,25 @@ namespace Yanzi
 
         static readonly Regex unfold = new Regex(@"^(打开导航(菜单|窗格)?|open navigation( menu| pane)?)$", RegexOptions.IgnoreCase);
 
-        static readonly Regex burger = new Regex(@"^(左上角的?|左侧的?)?(?:(汉堡|导航|三横线?|三条横线|主导航|左侧导航)(菜单)?(按钮|图标|窗格|栏)?|主?菜单(按钮|图标))$");
+        internal static bool Unfolds8(string name) { name = name.Trim(' ', '「', '」', '"'); return burger.IsMatch(name) || burger8.IsMatch(name) || unfold.IsMatch(name); }
+        static readonly Regex burger = new Regex(@"^(?:[^\s，。的]{0,8}的?)?(?:左上角|左侧|左边)的?(?:汉堡|导航|三条?横线|主)(?:菜单|导航)?(?:按钮|图标)?$|^[^\s，。的]{1,8}的?(?:左上角|左侧|左边)的?菜单(?:按钮|图标)?$|^(左上角的?|左侧的?)?(?:(汉堡|导航|三横线?|三条横线|主导航|左侧导航)(菜单)?(按钮|图标|窗格|栏)?|主?菜单(按钮|图标))$");
+
+        static readonly Regex burger8 = new Regex("^(?:(?:左上角|左侧|左边)的?菜单|主?菜单)$");       // only where nothing on the screen has that very name
+
+        /// <summary>压缩为 ZIP 文件 is asked for, and the open menu has 压缩到..., with ZIP 文件 behind it. An entry that begins alike and unfolds is looked into.</summary>
+        Item Deeper8(string target)
+        {
+            string want = Key(target.Trim(' ', '「', '」', '"')); var s = reader.Read(900); if (want.Length < 4 || Menu(s).Count == 0) return null; Func<Item, string> bare = i => Key(Bald(i.Name)).TrimEnd('.', '…');
+            var doors = s.Items.Where(i => i.Kind == "菜单项" && !i.Disabled).Where(i => { string n = bare(i); int k = 0; while (k < n.Length && k < want.Length && n[k] == want[k]) k++; return k >= 2 && n.Length < want.Length; }).ToList(); if (doors.Count != 1 || !reader.Folds(doors[0].Center)) return null;
+            var had = new HashSet<string>(s.Items.Where(i => i.Kind == "菜单项").Select(i => i.Name)); Hand.Click(doors[0].Center, false, 1, null); Func<Item> inner = () => reader.Read(900).Items.Where(i => i.Kind == "菜单项" && !i.Disabled && !had.Contains(i.Name) && bare(i).Length >= 2 && (want.Contains(bare(i)) || bare(i).Contains(want))).OrderByDescending(i => bare(i).Length).FirstOrDefault();
+            for (long t = Clock.Ms; Clock.Ms - t < 1500; Nap.Till(50)) if (inner() != null) { eye.Rest(64, 600); return inner(); } return null;
+        }
 
         /// <summary>The button with the three lines, which every program calls differently. Null when nothing like it was asked for, or it is not there.</summary>
         Item Burger(string target)
         {
-            if (!burger.IsMatch(target.Trim(' ', '「', '」', '"'))) return null; for (long t = Clock.Ms; ; Thread.Sleep(60)) { var nav = reader.Read(900).Items.FirstOrDefault(i => i.Kind == "按钮" && !i.Disabled && unfold.IsMatch(Bald(i.Name))); if (nav != null || Clock.Ms - t > 700) return nav; }
+            string of = target.Trim(' ', '「', '」', '"'); bool plain = burger8.IsMatch(of); if (!plain && !burger.IsMatch(of)) return null;
+            for (long t = Clock.Ms; ; Nap.For(60)) { var items = reader.Read(900).Items; if (plain && items.Any(i => !i.Words && Regex.IsMatch(Key(i.Name), "^主?菜单$"))) return null; var nav = items.FirstOrDefault(i => i.Kind == "按钮" && !i.Disabled && unfold.IsMatch(Bald(i.Name))); if (nav != null || Clock.Ms - t > (plain ? 260 : 700)) return nav; }
         }
 
         static readonly Regex leaf = new Regex(@"^(?:(?:去|到|翻到|跳到|go to)\s*)?(?:page\s*(?<n>\d{1,3})|第\s*(?<n>\d{1,3})\s*页|(?<n>\d{1,3})\s*页)(?:\s*的?\s*(?:链接|按钮|link))?$", RegexOptions.IgnoreCase), stands = new Regex(@"\bpage\s+(?<at>\d{1,4})\s+of\s+(?<of>\d{1,4})\b|第\s*(?<at>\d{1,4})\s*[/／]\s*(?<of>\d{1,4})\s*页|第\s*(?<at>\d{1,4})\s*页\s*[，,/／]?\s*共\s*(?<of>\d{1,4})\s*页", RegexOptions.IgnoreCase);
@@ -183,24 +198,25 @@ namespace Yanzi
             while (at < want)
             {
                 if (!reader.Next()) throw new Miss("到了第 " + at + " 页，没有找到「下一页」"); int now = at;
-                for (long t = Clock.Ms; now == at && Clock.Ms - t < 12000; ) { Thread.Sleep(90); var x = stands.Match(reader.Whole(1500000) ?? ""); if (x.Success) now = int.Parse(x.Groups["at"].Value); else if (Clock.Ms - t > 1500) Loaded(3000); }
+                for (long t = Clock.Ms; now == at && Clock.Ms - t < 12000; ) { Nap.For(90); var x = stands.Match(reader.Whole(1500000) ?? ""); if (x.Success) now = int.Parse(x.Groups["at"].Value); else if (Clock.Ms - t > 1500) Loaded(3000); }
                 if (now == at) throw new Miss("点了「下一页」，还是第 " + at + " 页"); at = now; came = Clock.Ms;
             }
             if (at != want) throw new Miss("翻过了头，现在在第 " + at + " 页"); Loaded(8000); eye.Settle(eye.Latest, 200, 120, 1500); Add(o, "一页页翻到了第 " + at + " 页，共 " + of + " 页"); return true;
         }
 
+        static readonly Regex pages8 = new Regex("^(?:标准|科学|绘图|程序员|日期计算|货币|体积|容量|长度|重量和质量|重量|质量|温度|能量|面积|速度|时间|功率|数据|压力|角度)$");
         /// <summary>Many of the newer programs keep their pages behind one button at the top left. What cannot be seen anywhere else is looked for there.</summary>
         void Unfold(string target)
         {
-            if (numbered.IsMatch(target) || spot.IsMatch(target)) return; string want = Key(target.Trim(' ', '「', '」', '"')); if (want.Length == 0) return; Item nav = null;
-            for (long t = Clock.Ms; ; Thread.Sleep(70))       // the choice may be waiting inside the only drop-down list there is
+            if (numbered.IsMatch(target) || spot.IsMatch(target)) return; string want = Key(target.Trim(' ', '「', '」', '"')); if (want.Length == 0) return; Item nav = null; bool page8 = Counts8() && pages8.IsMatch(want);
+            for (long t = Clock.Ms; !page8; Nap.For(70))       // the choice may be waiting inside the only drop-down list there is
             {
                 var s = reader.Read(900); if (Web(s.Front) || s.Items.Any(i => Fit(i, want, false) > 0) || s.Items.Any(i => !i.Words && !i.Disabled && i.Kind != "输入框" && Key(i.Name).Length >= 2 && Key(i.Name).Length < want.Length && want.Contains(Key(i.Name)))) break; /* 翻转 is there, and 水平翻转 is kept under it */ var drops = s.Items.Where(i => i.Kind == "下拉框" && !i.Disabled).ToList(); if (drops.Count != 1) break; if (Clock.Ms - t < 350) continue;
-                Hand.Click(Aim(drops[0]), false, 1, null); for (long u = Clock.Ms; Clock.Ms - u < 900; Thread.Sleep(50)) if (reader.Read(900).Items.Any(i => (i.Kind == "列表项" || i.Kind == "菜单项") && Fit(i, want, false) > 0)) { eye.Settle(eye.Latest, 120, 100, 700); return; }
+                Hand.Click(Aim(drops[0]), false, 1, null); for (long u = Clock.Ms; Clock.Ms - u < 900; Nap.Till(50)) if (reader.Read(900).Items.Any(i => (i.Kind == "列表项" || i.Kind == "菜单项") && Fit(i, want, false) > 0)) { eye.Settle(eye.Latest, 120, 100, 700); return; }
                 Hand.Press("esc"); eye.Settle(eye.Latest, 150, 90, 600); break;
             }
-            for (long t = Clock.Ms; ; Thread.Sleep(70)) { var s = reader.Read(900); nav = Web(s.Front) ? null : s.Items.FirstOrDefault(i => i.Kind == "按钮" && unfold.IsMatch(Bald(i.Name))); if (nav == null || s.Items.Any(i => Fit(i, want, false) > 0)) return; if (Clock.Ms - t > 450) break; }
-            Hand.Click(Aim(nav), false, 1, null); for (long t = Clock.Ms; Clock.Ms - t < 1300; Thread.Sleep(50)) if (reader.Read(900).Items.Any(i => Fit(i, want, false) > 0)) { eye.Settle(eye.Latest, 120, 100, 700); return; }
+            for (long t = Clock.Ms; ; Nap.For(70)) { var s = reader.Read(900); nav = Web(s.Front) ? null : s.Items.FirstOrDefault(i => i.Kind == "按钮" && unfold.IsMatch(Bald(i.Name))); if (s.Items.Any(i => Fit(i, want, false) > 0)) return; if (nav == null && page8 && Clock.Ms - t < 1500) continue; if (nav == null) return; if (page8 || Clock.Ms - t > 450) break; }
+            Hand.Click(Aim(nav), false, 1, null); for (long t = Clock.Ms; Clock.Ms - t < 1300; Nap.Till(50)) if (reader.Read(900).Items.Any(i => Fit(i, want, false) > 0)) { eye.Settle(eye.Latest, 120, 100, 700); return; }
             var there = reader.Read(900).Items.Where(i => i.Kind == "列表项" && i.Name.Length > 0).Select(i => Bald(i.Name)).Distinct().Take(20).ToList(); Hand.Press("esc"); eye.Settle(eye.Latest, 150, 90, 700); throw new Miss("屏幕上没有找到「" + target.Trim('「', '」', ' ') + "」，左上角的导航里也没有" + (there.Count > 0 ? "，那里有：" + string.Join("、", there) : ""));
         }
 
@@ -268,6 +284,13 @@ namespace Yanzi
         /// <summary>For the last check: of the files the goal speaks of, which ones did not exist. A file that was to be changed and was made anew instead looks right on the screen.</summary>
         public string Absent(string but = null) { var l = absent.Where(p => !string.Equals(p, but, StringComparison.OrdinalIgnoreCase)).ToList(); return l.Count == 0 ? "" : "\n程序查过磁盘：" + string.Join("；", l.Select(p => p + " 开始时不存在，" + (File.Exists(p) ? "现在的这个是这次才做出来的" : "现在也没有"))) + "。目标本来就要做出它，这很正常；目标是要打开它看、改它里面原有的内容，那它就是缺了，自己新建一个来代替，算没做到。"; }
 
+        /// <summary>open 记事本 C:\…\缺失.txt, for a text that the goal wants written into that very file, which is not there yet: a new page is meant. The path, or null.</summary>
+        public static string Fresh8(string goal, string what)
+        {
+            var m = Regex.Match(what ?? "", @"^(?:(?:用\s*)?(?:Windows\s*)?(?:记事本|notepad(?:\.exe)?)\s+)?[「""“]?(?<p>[A-Za-z]:\\[^「」""“”<>|*?]+?\.(?:txt|csv|tsv|md|log))[」""”]?\s*$", RegexOptions.IgnoreCase); if (!m.Success) return null; string path = m.Groups["p"].Value.Trim(); try { if (File.Exists(path) || Directory.Exists(path) || !Directory.Exists(Path.GetDirectoryName(path))) return null; } catch (ArgumentException) { return null; }
+            int at = (goal ?? "").IndexOf(path, StringComparison.OrdinalIgnoreCase); return at > 0 && comes8.IsMatch(goal.Substring(Math.Max(0, at - 20), Math.Min(20, at))) ? path : null;
+        }
+
         /// <summary>A file that is to be opened and is not there: Notepad would offer to make it, and after that it looks as if it had been there all along. Null when there is nothing wrong.</summary>
         string Gone(string path)
         {
@@ -282,7 +305,7 @@ namespace Yanzi
         void Sure5(Win page)
         {
             if (surely != IntPtr.Zero || blank == null || Size(blank) != 0 || !string.Equals(page.App, "notepad", StringComparison.OrdinalIgnoreCase) || Dialog(page) || page.Title.IndexOf(Path.GetFileName(blank), StringComparison.OrdinalIgnoreCase) < 0 || Twins5().Any(f => Size(f) == 0)) return;
-            var doc = reader.Focused(); if (doc != null && (doc.Kind == "文档" || doc.Kind == "输入框") && (doc.Value ?? "").Trim().Length == 0) surely = page.Handle;
+            string has8 = SaveAs.All(page.Handle); if (has8 != null) { if (has8.Trim().Length == 0) surely = page.Handle; return; } var doc = reader.Focused(); if (doc != null && (doc.Kind == "文档" || doc.Kind == "输入框") && (doc.Value ?? "").Trim().Length == 0) surely = page.Handle;
         }
         /// <summary>Only then may the page be saved under the name it has: it was empty before anything was written, nothing else has been touched since, and the text of the other file is not in it.</summary>
         bool Surely5(Win front)

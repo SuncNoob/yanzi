@@ -245,8 +245,14 @@ namespace Yanzi
             };
             box.KeyPress += (s, e) => { if (asked >= 0) { int n = asked; asked = -1; if (Takes(n)) { e.Handled = true; Numbered(n); } } }; Deactivate += delegate { if (!Opening && Visible) { var f = Parted; if (f != null) f(); } };
             // Windows hands the focus over in its own time, sometimes to the window and not to the line in it.
-            settle.Tick += delegate { if (!Visible || ++tries > 8) { settle.Stop(); Opening = false; return; } if (Native.GetForegroundWindow() != Handle || GetFocus() != box.Handle) { Windows.Raise(Handle); SetFocus(box.Handle); } };
+            settle.Tick += delegate
+            {
+                bool ours = Native.GetForegroundWindow() == Handle; if (!Visible || ++tries > 8) { settle.Stop(); Opening = false; if (Visible && !ours) { var f = Parted; if (f != null) f(); } return; }
+                if (!ours || GetFocus() != box.Handle) { Windows.Raise(Handle); SetFocus(box.Handle); } else if (!locked) locked = Native.LockSetForegroundWindow(1);
+            };
         }
+        bool locked;       // while they are writing, a program that is just starting does not take the keyboard from them
+        protected override void SetVisibleCore(bool value) { if (!value && locked) { locked = false; Native.LockSetForegroundWindow(2); } base.SetVisibleCore(value); }
         int asked = -1; public Func<int, bool> Takes = n => false; public Func<bool> Pasted { set { box.Pasting = value; } }
         /// <summary>What is written there is not to be seen: only dots.</summary>
         public bool Secret { set { if (box.UseSystemPasswordChar == value) return; box.UseSystemPasswordChar = value; cue = ""; } }

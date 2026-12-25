@@ -22,7 +22,7 @@ namespace Yanzi
             byte[] shown = Eye.Jpeg(Seen(picture), 1280, 70, false); second = new Second { Path = path, Shown = shown, Said = Task.Run(() =>
             {
                 string ask = Unseen(goal, did, notes, path, true);
-                var r = brain.Ask(brain.Deep, new[] { Brain.Turn("user", new object[] { Brain.Picture(shown), Brain.Words(ask) }) }, 300, null, stop.Token); return r.Error != null ? null : r.Text.Trim();
+                var r = Meter.Checking(() => brain.Ask(brain.Deep, new[] { Brain.Turn("user", new object[] { Brain.Picture(shown), Brain.Words(ask) }) }, 300, null, stop.Token)); return r.Error != null ? null : r.Text.Trim();
             }) };
         }
 
@@ -55,14 +55,26 @@ namespace Yanzi
 
         static string Flat(string s) { return Regex.Replace(s.Replace('，', ',').Replace('：', ':').Replace('；', ';').Replace('（', '(').Replace('）', ')').Replace('～', '~').Replace("⏎", "\n"), @"[\s「」""“”'`*]+", ""); }
 
+        static readonly Regex shaped8 = new Regex(@"只(?:写|要|留|存|放|填|保留|需)|格式|每行|每个?一行|一行|行[写放是]|分别|像|照|按|样子|样式|隔开|分隔|逗号|冒号|空格|顿号|换行|第[一二三四五\d]|不[要带加写含]|单位|小数|整数|百分|依次|顺序|表头|标题|列|内容[是为就]|写[上成着入]?[「“""']|\.(?:csv|tsv|json|md|ps1|bat)\b", RegexOptions.IgnoreCase), number8 = new Regex(@"\d+(?:[.,:/\-]\d+)*");
+        /// <summary>
+        /// Both have the very same values, in the same order, and the file only says a few words more about them. How it is to be written was not said, so there is nothing to weigh.
+        /// A figure in the file that is neither in the other answer nor in the wish itself does need a look.
+        /// </summary>
+        internal static bool Worded8(string goal, string other, string file)
+        {
+            string plain = Regex.Replace(goal, @"[A-Za-z]:\\[^\s，。；、]+", " "); if (shaped8.IsMatch(plain)) return false; string f = Flat(file); var parts = other.Replace("⏎", "\n").Split('\n', '，', ',', '；', ';', '、').Select(x => { string all = Flat(x), said = Flat(Regex.Replace(x, @"^\s*[^:：\d]{1,24}[:：]\s*(?=\S)", "")); return said.Length > 0 && f.IndexOf(all, StringComparison.OrdinalIgnoreCase) < 0 ? said : all; }).Where(x => x.Length > 0).ToList(); if (parts.Count == 0 || parts.Sum(x => x.Length) < 2) return false;
+            int at = 0; foreach (var p in parts) { int k = f.IndexOf(p, at, StringComparison.OrdinalIgnoreCase); if (k < 0) return false; if (char.IsDigit(p[0]) && k > 0 && (char.IsDigit(f[k - 1]) || (f[k - 1] == '.' || f[k - 1] == '-') && k > 1 && char.IsDigit(f[k - 2]))) return false; int end = k + p.Length; if (char.IsDigit(p[p.Length - 1]) && end < f.Length && (char.IsDigit(f[end]) || f[end] == '.' && end + 1 < f.Length && char.IsDigit(f[end + 1]))) return false; at = end; }
+            var known = new System.Collections.Generic.HashSet<string>(number8.Matches(string.Join(" ", parts)).Cast<Match>().Concat(number8.Matches(goal).Cast<Match>()).Select(m => m.Value)); return number8.Matches(file).Cast<Match>().All(m => known.Contains(m.Value));
+        }
+
         /// <summary>What is wrong with the file, or null when nothing speaks against it.</summary>
         string Differs(string goal)
         {
             var b = second; if (b == null || weighed2) return null; string file = body.Holds1(b.Path); if (string.IsNullOrEmpty(file) || file.Length > 240 || file.Split('\n').Length > 12) return null; long t = Clock.Ms; string other;
             try { if (!b.Said.Wait(5000)) return null; other = b.Said.Result; } catch (AggregateException) { return null; }
-            if (string.IsNullOrEmpty(other) || other.Contains("不知道")) { log.Add("second", "没有意见", "waited", Clock.Ms - t); return null; } if (Flat(other) == Flat(file) || Bared(other) == Bared(file)) { log.Add("second", "写的一样", "waited", Clock.Ms - t); return null; }
+            if (string.IsNullOrEmpty(other) || other.Contains("不知道")) { log.Add("second", "没有意见", "waited", Clock.Ms - t); return null; } if (Flat(other) == Flat(file) || Bared(other) == Bared(file)) { log.Add("second", "写的一样", "waited", Clock.Ms - t); return null; } if (Worded8(goal, other, file)) { log.Add("second", "值一样，只是说法不同", "waited", Clock.Ms - t); return null; }
             weighed2 = true; string ask = Both(goal, Did8(past), string.Join("；", body.Notes), b.Path, other, file) + "\n图是写下答案之前的屏幕，两份的依据都在上面。";
-            var r = brain.Ask(brain.Deep, new[] { Brain.Turn("user", new object[] { Brain.Picture(b.Shown), Brain.Words(ask) }) }, 260, null, stop.Token); if (r.Error != null) return null; var lines = r.Text.Trim().Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); string last = lines.Count == 0 ? "" : lines[lines.Count - 1].Trim('*', ' ', '。', '：');
+            var r = Meter.Checking(() => brain.Ask(brain.Deep, new[] { Brain.Turn("user", new object[] { Brain.Picture(b.Shown), Brain.Words(ask) }) }, 260, null, stop.Token)); if (r.Error != null) return null; var lines = r.Text.Trim().Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); string last = lines.Count == 0 ? "" : lines[lines.Count - 1].Trim('*', ' ', '。', '：');
             log.Add("second", "另写的是「" + Scene.Cut(other.Replace("\n", "⏎"), 160) + "」，文件里是「" + Scene.Cut(file.Replace("\n", "⏎"), 160) + "」 → " + last + "：" + Scene.Cut(lines.Count > 1 ? lines[0] : "", 160), "total", r.Total, "waited", Clock.Ms - t);
             return OnlyWatch || !last.StartsWith("甲对", StringComparison.Ordinal) ? null : "文件里写的是「" + Scene.Cut(file.Replace("\n", "⏎"), 160) + "」，照查到的内容应该是「" + Scene.Cut(other.Replace("\n", "⏎"), 160) + "」" + (lines.Count > 1 ? "。" + Scene.Cut(lines[0], 160) : "");
         }

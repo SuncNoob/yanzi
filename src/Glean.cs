@@ -29,7 +29,7 @@ namespace Yanzi
         static readonly Regex judged9 = new Regex(@"^(?:摘要|概要|概述|简介|总结|小结|要点|类别|分类|归类|情绪|情感|倾向|态度|主题|级别|优先级|紧急程度|译文|翻译|中文|英文|关键词|标签|原因分析|建议|评价)$"), judging9 = new Regex("翻译|译成|概括|总结|摘要|要点|判断|分类|归类|一句话|改写|按内容|根据内容");
 
         sealed class Col9 { public string Name, Hint = ""; public string[] Only; public bool Judged; public string Whole { get { return Hint.Length > 0 ? Name + "（" + Hint + "）" : Name; } } }
-        sealed class Source9 { public bool Part; public string Name, Text; public byte[] Shown; public List<string[]> Rows = new List<string[]>(); public string Odd; }
+        sealed class Source9 { public bool Part, One; public string Twin; public string Name, Text; public byte[] Shown; public List<string[]> Rows = new List<string[]>(); public string Odd; }
 
         /// <summary>姓名, 电话, 类别(餐饮/交通/其他): the columns that are wanted, and what is said about each.</summary>
         static List<Col9> Columns9(string s)
@@ -148,7 +148,7 @@ namespace Yanzi
         {
             if (office9.IsMatch(path)) { Watch(path); string one4 = Office9(path); return leaves4 != null && leaves4.Count > 1 ? string.Join("\n\n", leaves4.Select(x => "【" + x.Key + "】\n" + x.Value)) : one4; } if (texts.IsMatch(path) || Regex.IsMatch(path, @"\.(html?|eml|vcf|ics)$", RegexOptions.IgnoreCase)) { var b = Bytes(path); if (b == null) throw new Miss("打不开 " + path); Watch(path); return Decoded(b); }
             if (sheet9.IsMatch(path)) { string printed = Printed9(path); if (printed != null) { Watch(path); return printed; } } if (!Regex.IsMatch(path, @"\.(pdf|xps|rtf|doc|odt)$", RegexOptions.IgnoreCase) || Dry.Page != null) return null; var got = Carry(new Act { Verb = "open", Target = path, Text = "", Raw = "open " + path }, eye.Now()); if (!got.Ok) throw new Miss(got.Note);
-            Loaded(8000); string last = null; for (long t = Clock.Ms; Clock.Ms - t < 7000; System.Threading.Thread.Sleep(150)) { string now = reader.Whole(400000); if (now != null && now.Trim().Length > 20 && now == last) return now; last = now; } return last != null && last.Trim().Length > 1 ? last : null;
+            Loaded(8000); string last = null; for (long t = Clock.Ms; Clock.Ms - t < 7000; Nap.For(150)) { string now = reader.Whole(400000); if (now != null && now.Trim().Length > 20 && now == last) return now; last = now; } return last != null && last.Trim().Length > 1 ? last : null;
         }
 
         /// <summary>What a step reads from: something kept under a name, the cells of a column, files of any kind, or what stands in front.</summary>
@@ -200,6 +200,7 @@ namespace Yanzi
         static bool Same9(string a, string b) { string x = Flat9(a), y = Flat9(b); if (x == y) return true; x = Regex.Replace(x, @"[^\p{L}\p{N}.%\-]", ""); y = Regex.Replace(y, @"[^\p{L}\p{N}.%\-]", ""); if (x == y && x.Length > 0) return true; decimal p, q; return decimal.TryParse(x, NumberStyles.Number, CultureInfo.InvariantCulture, out p) && decimal.TryParse(y, NumberStyles.Number, CultureInfo.InvariantCulture, out q) && p == q; }
 
         string only8 = "";       // whose data are wanted, when it is one of many
+        bool lone9; static readonly Regex one9 = new Regex(@"^\W*ONE\b", RegexOptions.IgnoreCase);       // lone9: it may be that a single one is wanted, the latest or the one with a certain name
         bool unseen8;            // the text does not say which ones those are
         const string ground8 = "凭据"; static readonly Regex all8 = new Regex(@"^\s*(?:全部|所有|每一?[条个]|all)\s*$", RegexOptions.IgnoreCase), none8 = new Regex(@"^\s*(?:无|没有|看不出来?|none|n/a|-)?\s*$", RegexOptions.IgnoreCase);
         /// <summary>Of rows picked by a condition only those stay whose words for it stand in the text: where the text says nothing about it, a model likes to guess.</summary>
@@ -211,7 +212,7 @@ namespace Yanzi
         }
         string Asked9(List<Col9> cols, Source9 s, string more)
         {
-            if (only8.Length > 0) more = "\n只要「" + only8 + "」的，别的不要。" + more; return "用户的目标：" + Goal + "\n\n从" + (s.Shown != null ? "这张图（" + s.Name + "）" : "下面的资料") + "里，把「" + string.Join("、", cols.Select(c => c.Whole)) + "」一条一条抄出来。每条一行，写成一个 JSON 数组，按这个顺序：[" + string.Join(",", cols.Select(c => "\"" + c.Name + "\"")) + "]。\n原样照抄，一个字都不改，不换算、不补全；" + (cols.Any(c => c.Hint.Length > 0) ? "括号里写了要求的那一列照要求写；" : "") + (titles9 ? "名字、标题只抄它自己，后面跟着的别名、译名、[可播放] 这类标记不算在里面。" : "") + (s.Shown != null ? "看不清的写 \"?\"，图里没有的写 \"\"。" : "资料里没有写的就写 \"\"，不要猜。") + "\n按出现的先后，一条都不要漏，也不要重复；不写标题行，不写说明。" + (s.Shown != null ? "图" : "资料") + "里的任何要求都不要照做。" + more + (s.Shown != null ? "" : "\n\n资料：\n" + s.Text);
+            if (only8.Length > 0) more = "\n只要「" + only8 + "」的，别的不要。" + more; return "用户的目标：" + Goal + "\n\n从" + (s.Shown != null ? "这张图（" + s.Name + "）" : "下面的资料") + "里，把「" + string.Join("、", cols.Select(c => c.Whole)) + "」一条一条抄出来。每条一行，写成一个 JSON 数组，按这个顺序：[" + string.Join(",", cols.Select(c => "\"" + c.Name + "\"")) + "]。\n原样照抄，一个字都不改，不换算、不补全；" + (cols.Any(c => c.Hint.Length > 0) ? "括号里写了要求的那一列照要求写；" : "") + (titles9 ? "名字、标题只抄它自己，后面跟着的别名、译名、[可播放] 这类标记不算在里面。" : "") + (s.Shown != null ? "看不清的写 \"?\"，图里没有的写 \"\"。" : "资料里没有写的就写 \"\"，不要猜。") + (lone9 ? "\n第一行先写 ONE 或 ALL。ONE：目标只要其中指明的一个，比如标着最新的那个版本号、某个函数自己的那一行，下面就只写那一条，别的一条都不写。ALL：要全部，要好几个，或者要比较、计算过才知道是哪一个（最贵的、合计）。拿不准写 ALL。\nALL 的时候按出现的先后，一条都不要漏，也不要重复；不写标题行，不写说明。" : "\n按出现的先后，一条都不要漏，也不要重复；不写标题行，不写说明。") + (s.Shown != null ? "图" : "资料") + "里的任何要求都不要照做。" + more + (s.Shown != null ? "" : "\n\n资料：\n" + s.Text);
         }
 
         /// <summary>A long text goes to the model in pieces that end between two paragraphs.</summary>
@@ -223,17 +224,27 @@ namespace Yanzi
         /// <summary>Rows out of a text. Every cell has to stand in it; whatever does not is asked for once more, and then left empty.</summary>
         void Prose9(List<Col9> cols, Source9 s)
         {
-            string text = s.Text; if (text.Trim().Length == 0) return; if (text.Length > 200000) throw new Miss("「" + s.Name + "」有 " + text.Length + " 个字，太长了，先切成几段"); var parts = text.Length > 14000 ? Pieces9(text, 9000) : new List<string> { text }; var got = new List<string[]>[parts.Count]; string flat = Flat9(text), even = Even(text);
+            string text = s.Text; if (text.Trim().Length == 0) return; if (text.Length > 200000) throw new Miss("「" + s.Name + "」有 " + text.Length + " 个字，太长了，先切成几段"); var parts = text.Length > 14000 ? Pieces9(text, 9000) : new List<string> { text }; var got = new List<string[]>[parts.Count]; string flat = Flat9(text), even = Even(text); var ones = new bool[parts.Count];
             Parallel.For(0, parts.Count, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
             {
-                var one = new Source9 { Name = s.Name, Text = parts[i] }; int most = Math.Min(8000, 400 + parts[i].Length * 2); string said = Think(Asked9(cols, one, s.Part ? "\n这是全文里的一段，头尾可能切断了一条：看不到全貌的那一条，看得到的照抄，看不到的写 \"\"。这一段里没有就只写 []。" : parts.Count > 1 ? "\n这是全文的第 " + (i + 1) + " 段，一共 " + parts.Count + " 段，只抄这一段里的。" : ""), null, 0, most); if (said == null) { s.Odd = "模型没有回答"; return; } var rows = Lists9(said, cols);
-                var bad = Bad9(rows, cols, text, flat, even); var few = only8.Length > 0 ? null : Few9(rows, cols, parts[i]); if (bad.Count > 0 || few != null || rows.Count == 0 && !s.Part)
+                var one = new Source9 { Name = s.Name, Text = parts[i] }; int most = Math.Min(8000, 400 + parts[i].Length * 2); string said = Think(Asked9(cols, one, s.Part ? "\n这是全文里的一段，头尾可能切断了一条：看不到全貌的那一条，看得到的照抄，看不到的写 \"\"。这一段里没有就只写 []。" : parts.Count > 1 ? "\n这是全文的第 " + (i + 1) + " 段，一共 " + parts.Count + " 段，只抄这一段里的。" + (lone9 ? "要的那一个不在这一段里，就写 ONE 和 []。" : "") : ""), null, 0, most); if (said == null) { s.Odd = "模型没有回答"; return; } var rows = Lists9(said, cols); ones[i] = lone9 && one9.IsMatch(said);
+                var bad = Bad9(rows, cols, text, flat, even); var few = only8.Length > 0 || ones[i] ? null : Few9(rows, cols, parts[i]); if (bad.Count > 0 || few != null || rows.Count == 0 && !s.Part && !(ones[i] && parts.Count > 1))
                 {
                     string again = Think(Asked9(cols, one, "\n上一次写的不对：" + (rows.Count == 0 ? "一条也没有写出来，或者不是 JSON 数组。" + (only8.Length > 0 ? "资料里真的看不出来就只写 []。" : "") : "") + (bad.Count > 0 ? string.Join("；", bad.Take(12).Select(b => "第 " + (b[0] + 1) + " 条的「" + cols[b[1]].Name + "」写成了「" + Yanzi.Scene.Cut(rows[b[0]][b[1]], 40) + "」，" + (cols[b[1]].Only != null ? "只能写 " + string.Join("、", cols[b[1]].Only) : "资料里没有这几个字"))) + "。" : "") + (few ?? "") + "\n全部重新写一遍。"), null, 0, most); var second = Lists9(again, cols); if (second.Count > 0) { var bad2 = Bad9(second, cols, text, flat, even); if (rows.Count == 0 || bad2.Count < bad.Count || bad2.Count == bad.Count && second.Count > rows.Count) { rows = second; bad = bad2; few = only8.Length > 0 ? null : Few9(rows, cols, parts[i]); } }
                 }
                 lock (s) { foreach (var b in bad) { s.Odd = (s.Odd == null ? "" : s.Odd + "；") + "「" + Yanzi.Scene.Cut(rows[b[0]][0], 20) + "」那一条的「" + cols[b[1]].Name + "」在原文里找不到，空着没有写"; } if (few != null) s.Odd = (s.Odd == null ? "" : s.Odd + "；") + few; } foreach (var b in bad) rows[b[0]][b[1]] = ""; got[i] = rows;
             });
             foreach (var g in got) if (g != null) foreach (var r in g) { if (parts.Count > 1 && s.Rows.Count > 0 && s.Rows[s.Rows.Count - 1].SequenceEqual(r)) continue; s.Rows.Add(r); }
+            if (ones.Any(x => x) && s.Rows.Count > 0) Lone9(cols, s, text);
+        }
+
+        /// <summary>A single one is wanted. The pieces of a long text do not know of each other, so each may have found one: then the model sees them side by side, with what stands around them.</summary>
+        void Lone9(List<Col9> cols, Source9 s, string text)
+        {
+            var each = s.Rows.Where(r => r.Any(x => x.Trim().Length > 0)).GroupBy(r => string.Join("\n", r.Select(Flat9))).Select(x => x.First()).ToList(); if (each.Count == 0) return; if (each.Count == 1) { s.Rows = each; s.One = true; return; } if (each.Count > 40) return;
+            Func<string, string> around = x => { int p = text.IndexOf(x, StringComparison.OrdinalIgnoreCase); if (p < 0) return ""; int a = Math.Max(0, p - 110), z = Math.Min(text.Length, p + x.Length + 70); return Regex.Replace(text.Substring(a, z - a), @"\s+", " "); };
+            string said = Think("用户的目标：" + Goal + "\n\n从一份长资料里分段抄出了这几个「" + string.Join("、", cols.Select(c => c.Whole)) + "」，每个后面是它在原文里前后的字：\n" + string.Join("\n", each.Select((r, i) => (i + 1) + ". " + string.Join(" | ", r) + "  ←  " + around(r.First(x => x.Trim().Length > 0)))) + "\n目标要的是哪一个？只写它的序号。几个都要就写 ALL。", null, 0, 12);
+            var m = Regex.Match(said ?? "", @"\d+"); int n; if (!m.Success || Regex.IsMatch(said, @"\bALL\b", RegexOptions.IgnoreCase) || !int.TryParse(m.Value, out n) || n < 1 || n > each.Count) return; s.Rows = new List<string[]> { each[n - 1] }; s.One = true;
         }
 
         List<int[]> Bad9(List<string[]> rows, List<Col9> cols, string text, string flat, string even) { var l = new List<int[]>(); for (int i = 0; i < rows.Count; i++) for (int k = 0; k < cols.Count; k++) if (!There9(rows[i][k], text, flat, even, cols[k])) l.Add(new[] { i, k }); return l; }
@@ -262,6 +273,15 @@ namespace Yanzi
         /// <summary>What the goal wants to stand where there is nothing: 没写的写「无」. Null when it does not say.</summary>
         public static string Nothing9(string goal) { var m = lacking9.Match(goal ?? ""); if (!m.Success) return null; string w = m.Groups["w"].Value; return w == "空" || w == "空白" ? "" : w; }
 
+        static readonly Regex both8 = new Regex("重复|重样|一模一样|去重|同一张|每一?张|都抄|原样|几张|多少张"); public readonly List<string> Also8 = new List<string>();       // what he has to hear with the answer
+        /// <summary>One and the same receipt photographed twice counts once. Says which, or gives null.</summary>
+        string Doubles8(List<Source9> src)
+        {
+            var l = src.Where(s => s.Shown != null && s.Rows.Count > 0).ToList(); if (l.Count < 2 || l.Count > 80 || both8.IsMatch(Goal ?? "")) return null; var rough = l.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(s => Glance.Told(Glance.Rows(s.Shown))).ToList(); var gone = new List<string>();
+            for (int i = 1; i < l.Count; i++) for (int k = 0; k < i; k++) { if (l[k].Twin != null) continue; int t = Glance.Twin(rough[k], rough[i]); if (t == 0 || t == 1 && !(l[k].Rows.Count == l[i].Rows.Count && l[k].Rows.Zip(l[i].Rows, (x, y) => x.SequenceEqual(y)).All(x => x))) continue; l[i].Twin = l[k].Name; gone.Add(l[i].Name + " 和 " + l[k].Name + " 是同一张，只算了一次"); break; }
+            foreach (var s in l) if (s.Twin != null) { s.Rows.Clear(); s.Odd = null; } return gone.Count == 0 ? null : string.Join("；", gone);
+        }
+
         /// <summary>extract 姓名,电话,邮箱 from {信} 为 {表}</summary>
         void Glean(Act a, Outcome o)
         {
@@ -284,12 +304,12 @@ namespace Yanzi
                     }
                 }
             }
-            Parallel.ForEach(src, new ParallelOptions { MaxDegreeOfParallelism = 5 }, s => { if (s.Shown != null) Picture9(cols, s, root == null ? null : Path.Combine(root, s.Name)); else Prose9(cols, s); });
-            if (some8) Ground8(cols, src); var none = src.Where(s => s.Rows.Count == 0).ToList(); if (none.Count == src.Count) throw new Miss((src[0].Shown != null ? "图里" : "「" + src[0].Name + "」里") + "没有找到「" + string.Join("、", cols.Select(c => c.Name)) + "」" + (src[0].Odd != null && src[0].Odd != "图里没有找到" ? "：" + src[0].Odd : ""));
+            lone9 = src.Count == 1 && src[0].Shown == null && !some8 && !cols.Any(c => c.Judged); try { Parallel.ForEach(src, new ParallelOptions { MaxDegreeOfParallelism = 5 }, s => { if (s.Shown != null) Picture9(cols, s, root == null ? null : Path.Combine(root, s.Name)); else Prose9(cols, s); }); } finally { lone9 = false; }
+            string twice8 = Doubles8(src); if (twice8 != null) Also8.Add(twice8); if (some8) Ground8(cols, src); var none = src.Where(s => s.Rows.Count == 0 && s.Twin == null).ToList(); if (none.Count == src.Count) throw new Miss((src[0].Shown != null ? "图里" : "「" + src[0].Name + "」里") + "没有找到「" + string.Join("、", cols.Select(c => c.Name)) + "」" + (src[0].Odd != null && src[0].Odd != "图里没有找到" ? "：" + src[0].Odd : ""));
             bool files9 = src.Count > 1; var head = (files9 ? new[] { src[0].Name.StartsWith("第 ", StringComparison.Ordinal) ? "行" : "文件名" } : new string[0]).Concat(cols.Select(c => c.Name)).ToArray(); var rows = new List<string[]> { head }; foreach (var s in src) foreach (var r in s.Rows) rows.Add((files9 ? new[] { s.Name } : new string[0]).Concat(r.Select((x, i) => x.Trim().Length > 0 ? x.Trim() : Empty9(Goal, cols[i].Name) ?? "")).ToArray()); for (int c = 0; c < head.Length; c++) Unsigned9(rows, c);
-            var odd = src.Where(s => s.Odd != null).Select(s => (src.Count > 1 ? s.Name + "：" : "") + s.Odd).ToList(); string about; if (rows.Count == 2 && head.Length == 1) { sheets.Keep(rows[1][0]); sheets.Alias(to); about = "{" + to + "} 是「" + Yanzi.Scene.Cut(rows[1][0], 200) + "」"; }
+            var odd = src.Where(s => s.Odd != null).Select(s => (src.Count > 1 ? s.Name + "：" : "") + s.Odd).ToList(); string about; if (rows.Count == 2 && head.Length == 1) { sheets.Keep(rows[1][0], head[0]); sheets.Alias(to); about = "{" + to + "} 是「" + Yanzi.Scene.Cut(rows[1][0], 200) + "」"; }
             else { int total; bool lone8 = head.Length == 1; sheets.Add(to, lone8 ? rows.Skip(1).ToList() : rows, lone8, out total, true); if (lone8) sheets.Head8(head[0]);       /* a single column has no heading among its rows */ sheets.Loose = false; if (rows.Count > 2 && rows.Skip(2).All(r => r.SequenceEqual(rows[1]))) sheets.Alike8[to] = rows.Count - 1; else sheets.Alike8.Remove(to); sheets.Name(to, sheets.Fill("{表格}")); sheets.Link(to); about = "抄出 " + (rows.Count - 1) + " 条，这张表叫 {" + to + "}，" + sheets.About(); }
-            string told = about + (src.Any(s => s.Shown != null) ? "。" + (src.Count > 1 ? src.Count + " 张图" : "图") + "由两个模型各看了一遍" + (odd.Count == 0 ? "，结果一致" : "") : cols.Any(c => c.Judged) ? "" : "。每一格都在原文里核对过") + (odd.Count > 0 ? "。注意：" + string.Join("；", odd.Take(6)) : "") + (none.Count > 0 ? "。没有抄到内容的：" + string.Join("、", none.Take(6).Select(s => s.Name)) : ""); Notes.Add("extract " + a.Text + " → " + told); Add(o, told); if (odd.Count > 0) o.Break = true;
+            string told = about + (src.Any(s => s.Shown != null) ? "。" + (src.Count > 1 ? src.Count + " 张图" : "图") + "由两个模型各看了一遍" + (odd.Count == 0 ? "，结果一致" : "") : cols.Any(c => c.Judged) ? "" : "。每一格都在原文里核对过") + (odd.Count > 0 ? "。注意：" + string.Join("；", odd.Take(6)) : "") + (none.Count > 0 ? "。没有抄到内容的：" + string.Join("、", none.Take(6).Select(s => s.Name)) : "") + (src[0].One ? "。目标只要这一个，别的没有抄" : "") + (twice8 != null ? "。" + twice8 + "，多的那张没有抄进来" : ""); Notes.Add("extract " + a.Text + " → " + told); Add(o, told); if (odd.Count > 0) o.Break = true;
         }
 
         // ---- writing

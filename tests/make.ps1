@@ -3,7 +3,7 @@ $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); 
 $as = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$y\yanzi.exe")); $any = [Reflection.BindingFlags]'Static,Public,NonPublic,Instance'; $make = $as.GetType('Yanzi.Make'); $paper = $as.GetType('Yanzi.Paper'); $stock = $as.GetType('Yanzi.Stock'); $run = $as.GetType('Yanzi.Script').GetMethod('Run', $any)
 function Say($name, $good, $got) { if ($good) { "ok     $name" } else { $script:bad++; $g = "$got"; "WRONG  $name : $($g.Substring(0, [Math]::Min(500, $g.Length)) -replace "`n", ' / ')" } }
 function Call($m, $a) { try { , $make.GetMethod($m, $any).Invoke($null, [object[]]$a) } catch { "MISS $($_.Exception.GetBaseException().Message)" } }
-function Read1($p) { $s = $paper.GetMethod('Of', $any).Invoke($null, @($p, $null)); "$($stock.GetField('Text', $any).GetValue($s))`n$(@($stock.GetField('Sure', $any).GetValue($s)) -join "`n")" }
+function Read1($p) { $s = $paper.GetMethod('Of', $any).Invoke($null, @($p, $null)); "$($stock.GetProperty('Text').GetValue($s, $null))`n$(@($stock.GetField('Sure', $any).GetValue($s)) -join "`n")" }
 $t = Join-Path $env:TEMP "yanzi-make-$PID"; New-Item -ItemType Directory -Force $t | Out-Null
 try {
   # a calendar file

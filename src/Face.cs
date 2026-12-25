@@ -185,8 +185,7 @@ namespace Yanzi
                     using (var g = Graphics.FromImage(b))
                     {
                         g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; float line = 1.15f * k, d = h - line;
-                        if (gone) { }
-                        else if (shown.Length > 0)
+                        if (shown.Length > 0)
                             using (var p = new GraphicsPath())
                             {
                                 p.AddArc(line / 2, line / 2, d, d, 90, 180); p.AddArc(w - d - line / 2, line / 2, d, d, 270, 180); p.CloseFigure(); g.FillPath(Brushes.White, p);

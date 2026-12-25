@@ -10,18 +10,19 @@
 
 > 把 D:\考勤\十一月.xlsx 里每个人的迟到次数算出来，存成 D:\考勤\迟到.csv，表头是 姓名,次数
 
-- 说死了的，它照着做；没说死的，它自己想怎么做最合适。
+- 说死了的，它照着做；没说死的，它自己想怎么做最合适。一听就明白的，不问模型，按下回车就动手。
+- 没有倒计时。还有进展就一直做，走不通了告诉你卡在哪。做到一半可以打断、插一件急的、说「回到刚才的任务」。
 - 只在缺你才知道的事、要你动手、收不回来的时候问你，问题就停在要你动手的地方。
 - 日期、金额、合计由程序先算好；它替你写的话，编出来的经历和承诺会被拦下来。
-- 它动过的文件，点一下「还原」全部回到原样。你动鼠标键盘它就等，连按两次 Esc 它就停。
+- 它动过的文件，点一下「还原」全部回到原样。你动鼠标键盘它就让开，连按两次 Esc 它就停。
 - 接任何兼容 OpenAI 接口的模型网关：大模型想和检查，快模型看屏幕。
 - 做 Word、Excel、PPT，画图表，拆合 PDF，裁图片加字，剪视频、配字幕，听录音，认和做二维码，到点提醒，都不用装别的软件。算数和改表由它写的一小段代码来做，在没有文件和网络的地方跑。
 - 答案给你以后，它再拿着原始资料从头核对一遍，连同它存下的文件里写的，发现自己写错了就当场改过来。
-- 一个 2.5 MB 的 exe，没有第三方依赖。
+- 一个 2.8 MB 的 exe，没有第三方依赖。
 
 **[架构和技术特点](docs/architecture.md)** · [使用说明](使用说明.txt)
 
-现在是 1.0。第一次见的麻烦事，三件里大约做对两件（0.9 是四件里一件）。它说「做好了」也可能是错的，不要拿它做收不回来的大事，也不要用在只有一份的文件上。
+现在是 1.1。一句话的小事平均 0.7 秒做完（1.0 是 5.4 秒）；第一次见、要问模型的事，用时少了三到四成。第一次见的麻烦事，三件里大约做对两件。它说「做好了」也可能是错的，不要拿它做收不回来的大事，也不要用在只有一份的文件上。
 
 ## 编译
 
@@ -55,4 +56,4 @@ powershell -ExecutionPolicy Bypass -File tests\all.ps1
 
 ## In English
 
-yanzi ("swallow") is a computer-use agent for Windows that lives as a small bird on the taskbar. Say what you want in a sentence: errands that are spelled out are carried out as fast as the machine allows, and open-ended ones ("is there a catch in this quote?", "tidy up my downloads") are thought through, with questions only when something is yours to decide or to do. It reads the screen through the accessibility interface, lets the model write short action lines that run while the next one is still being written, does all copying and arithmetic itself, checks dates, sums and trips before the model sees them, and can put back every file it touched. It works with any OpenAI-compatible gateway, builds with the C# compiler that ships with Windows, and has no dependencies. The interface and the prompts are in Chinese; the code comments are in English. MIT licensed.
+yanzi ("swallow") is a computer-use agent for Windows that lives as a small bird on the taskbar. Say what you want in a sentence: errands that are spelled out are carried out as fast as the machine allows, and open-ended ones ("is there a catch in this quote?", "tidy up my downloads") are thought through, with questions only when something is yours to decide or to do. Simple wishes and errands it has done before run without asking a model at all. There is no time limit: it goes on as long as it gets anywhere, and can be interrupted, put aside and picked up again in plain words. It reads the screen through the accessibility interface, lets the model write short action lines that run while the next one is still being written, does all copying and arithmetic itself, checks dates, sums and trips before the model sees them, and can put back every file it touched. It works with any OpenAI-compatible gateway, builds with the C# compiler that ships with Windows, and has no dependencies. The interface and the prompts are in Chinese; the code comments are in English. MIT licensed.

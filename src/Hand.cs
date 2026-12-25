@@ -38,45 +38,47 @@ namespace Yanzi
         static void Glide(Point to)
         {
             Native.POINT a; Native.GetCursorPos(out a);
-            for (int i = 1; i <= 4; i++) { Move(new Point(a.X + (to.X - a.X) * i / 4, a.Y + (to.Y - a.Y) * i / 4)); Thread.Sleep(6); }
+            for (int i = 1; i <= 3; i++) { Move(new Point(a.X + (to.X - a.X) * i / 3, a.Y + (to.Y - a.Y) * i / 3)); Thread.Sleep(2); }
         }
 
-        public static void Hover(Point p) { Glide(p); }
+        public static void Hover(Point p) { long t = Clock.Ms; Glide(p); Meter.Add('h', t, Clock.Ms); }
 
         public static void Click(Point p, bool right, int times, string hold)
         {
-            Glide(p); Thread.Sleep(20); uint down = right ? 8u : 2u, up = right ? 16u : 4u; ushort mod = hold == "ctrl" ? (ushort)0x11 : hold == "shift" ? (ushort)0x10 : (ushort)0;
-            if (mod != 0) { Send(Key(mod, false)); Thread.Sleep(20); }
-            for (int i = 0; i < times; i++) { if (i > 0) Thread.Sleep(50); Send(Mouse(down, 0, 0, 0)); Thread.Sleep(25); Send(Mouse(up, 0, 0, 0)); }
-            if (mod != 0) { Thread.Sleep(20); Send(Key(mod, true)); }
+            long t0 = Clock.Ms; Glide(p); Thread.Sleep(8); uint down = right ? 8u : 2u, up = right ? 16u : 4u; ushort mod = hold == "ctrl" ? (ushort)0x11 : hold == "shift" ? (ushort)0x10 : (ushort)0;
+            if (mod != 0) { Send(Key(mod, false)); Thread.Sleep(12); }
+            for (int i = 0; i < times; i++) { if (i > 0) Thread.Sleep(40); Send(Mouse(down, 0, 0, 0)); Thread.Sleep(14); Send(Mouse(up, 0, 0, 0)); }
+            if (mod != 0) { Thread.Sleep(12); Send(Key(mod, true)); } Meter.Add('h', t0, Clock.Ms);
         }
 
         public static void Drag(Point a, Point b, string hold)
         {
             ushort held = hold == "shift" ? (ushort)0x10 : hold == "ctrl" ? (ushort)0x11 : (ushort)0;
-            Glide(a); Thread.Sleep(40); if (held != 0) { Send(Key(held, false)); Thread.Sleep(20); } Send(Mouse(2, 0, 0, 0)); Thread.Sleep(90);
+            long t0 = Clock.Ms; Glide(a); Thread.Sleep(45); if (held != 0) { Send(Key(held, false)); Thread.Sleep(20); } Send(Mouse(2, 0, 0, 0)); Thread.Sleep(90);
             for (int i = 1; i <= 16; i++) { Move(new Point(a.X + (b.X - a.X) * i / 16, a.Y + (b.Y - a.Y) * i / 16)); Thread.Sleep(14); }
-            Thread.Sleep(140); Send(Mouse(4, 0, 0, 0)); if (held != 0) Send(Key(held, true));
+            Thread.Sleep(140); Send(Mouse(4, 0, 0, 0)); if (held != 0) Send(Key(held, true)); Meter.Add('h', t0, Clock.Ms);
         }
 
         public static void Scroll(int notches, bool sideways)
         {
-            for (int i = 0; i < Math.Abs(notches); i++) { Send(Mouse(sideways ? 0x1000u : 0x800u, 0, 0, unchecked((uint)(notches > 0 ? 120 : -120)))); Thread.Sleep(12); }
+            long t0 = Clock.Ms; for (int i = 0; i < Math.Abs(notches); i++) { Send(Mouse(sideways ? 0x1000u : 0x800u, 0, 0, unchecked((uint)(notches > 0 ? 120 : -120)))); Thread.Sleep(12); } Meter.Add('h', t0, Clock.Ms);
         }
 
         /// <summary>Text goes in as characters, so the input method in use does not matter. ⏎ is the Enter key.</summary>
         public static void Type(string text)
         {
-            int n = 0;
+            int n = 0, at = 0; long t0 = Clock.Ms;
             foreach (char c in text)
             {
+                if (Person.Struck > t0) { Meter.Add('h', t0, Clock.Ms); throw new Miss("他动了键盘或鼠标，马上停了手，只打到第 " + at + " 个字，后面的没有打"); } at++;
                 if (c == '⏎' || c == '\n') { Press("enter"); Thread.Sleep(25); continue; }
                 if (c == '\r') continue;
                 if (c == '\t') { Press("tab"); Thread.Sleep(25); continue; }
                 Send(new Native.INPUT { type = 1, u = new Native.UNION { ki = new Native.KEYBDINPUT { scan = c, flags = 4, extra = Native.Mine } } },
                      new Native.INPUT { type = 1, u = new Native.UNION { ki = new Native.KEYBDINPUT { scan = c, flags = 6, extra = Native.Mine } } });
-                Thread.Sleep(++n % 12 == 0 ? 12 : 3);
+                Thread.Sleep(char.IsLetterOrDigit(c) ? ++n % 12 == 0 ? 12 : 5 : 14);       // any faster, and a comma changes places with the letter before it
             }
+            Meter.Add('h', t0, Clock.Ms);
         }
 
         public static ushort[] Chord(string combo)
@@ -96,10 +98,10 @@ namespace Yanzi
 
         public static bool Press(string combo)
         {
-            var chord = Chord(combo); if (chord == null) return false;
-            foreach (var k in chord) { Send(Key(k, false)); Thread.Sleep(8); }
-            foreach (var k in chord.Reverse()) { Send(Key(k, true)); Thread.Sleep(4); }
-            return true;
+            var chord = Chord(combo); if (chord == null) return false; long t0 = Clock.Ms;
+            foreach (var k in chord) { Send(Key(k, false)); Thread.Sleep(4); }
+            foreach (var k in chord.Reverse()) { Send(Key(k, true)); Thread.Sleep(2); }
+            Meter.Add('h', t0, Clock.Ms); return true;
         }
 
         /// <summary>Puts the input method into plain letters, so menu keys and shortcuts are not swallowed by it.</summary>
@@ -121,7 +123,7 @@ namespace Yanzi
         /// <summary>Longer text goes in through the clipboard, which is put back afterwards, once the text has arrived. False when nothing was pasted.</summary>
         public static bool Paste(string text, Func<bool> arrived)
         {
-            bool ok = false;
+            bool ok = false; long t0 = Clock.Ms;
             using (var sent = new ManualResetEvent(false)) using (var there = new ManualResetEvent(false))
             {
                 var t = new Thread(delegate()
@@ -135,7 +137,7 @@ namespace Yanzi
                 });
                 t.SetApartmentState(ApartmentState.STA); t.Start(); sent.WaitOne(); if (ok) { if (arrived == null) Thread.Sleep(350); else { for (long s = Clock.Ms; Clock.Ms - s < 1600 && !arrived(); ) Thread.Sleep(12); Thread.Sleep(30); } } there.Set(); t.Join();
             }
-            return ok;
+            Meter.Add('h', t0, Clock.Ms); return ok;
         }
     }
 }

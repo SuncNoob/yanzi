@@ -33,15 +33,18 @@ namespace Yanzi
         // What never stops, such as an advert or a blinking icon, is not news. For each cell: in which of the last sixteen quarter seconds it moved, and whether that was most of the time.
         ushort[] past; bool[] restless; int across; long turned;
         readonly Thread thread;
-        volatile Frame latest;
-        volatile bool stop;
-        public int GrabMs;
+        volatile Frame latest, anchor;       // anchor: the picture when something last moved. What fades in slowly differs little from one picture to the next, but more and more from this one
+        volatile bool stop, doze;
+        /// <summary>Nothing is looked at for the time being: another job has the screen, or the person has it.</summary>
+        public bool Doze { get { return doze; } set { doze = value; hurry.Set(); } }
+        public int GrabMs; Mirror mirror; long mirrorAt; public bool Told { get { return mirror != null; } }       // Told: Windows says by itself when the screen is different
+        long sure; int wanted; readonly AutoResetEvent hurry = new AutoResetEvent(false);       // sure: when the latest picture was last known to be what the screen shows. wanted: how many are waiting for the next one
         long movedAt; public long MovedAt { get { return Interlocked.Read(ref movedAt); } }      // when the screen last did more than blink
         public Rectangle Hide, Cover;  // where our own bird sits, and our card while it is open, in screen pixels: painted over, so neither the model nor the waiting ever notices it
 
         public Eye(int width)
         {
-            most = width; Fit(); latest = Grab(null);
+            most = width; Fit(); latest = anchor = Grab(null); sure = latest.At;
             thread = new Thread(Watch) { IsBackground = true, Name = "eye", Priority = ThreadPriority.AboveNormal };
             thread.Start();
         }
@@ -62,12 +65,50 @@ namespace Yanzi
         {
             for (bool lost = false; !stop; ) try
             {
-                long t = Clock.Ms; if (lost || Native.GetSystemMetrics(0) != ScreenW || Native.GetSystemMetrics(1) != ScreenH) { lost = false; Thread.Sleep(150); Fit(); Interlocked.Exchange(ref movedAt, Clock.Ms); latest = Grab(null); }
-                latest = Grab(latest); if (latest.Moved > 2) Interlocked.Exchange(ref movedAt, latest.At);
-                GrabMs = (int)(Clock.Ms - t);
-                Thread.Sleep(Math.Max(5, 50 - GrabMs));
+                if (doze) { Unhook(); while (doze && !stop) hurry.WaitOne(200); if (stop) break; if (Native.GetSystemMetrics(0) == ScreenW && Native.GetSystemMetrics(1) == ScreenH) { latest = anchor = Grab(null); Interlocked.Exchange(ref movedAt, Clock.Ms); Interlocked.Exchange(ref sure, latest.At); } mirrorAt = 0; }
+                if (lost || Native.GetSystemMetrics(0) != ScreenW || Native.GetSystemMetrics(1) != ScreenH) { lost = false; Unhook(); Thread.Sleep(150); Fit(); latest = anchor = Grab(null); Interlocked.Exchange(ref movedAt, Clock.Ms); Interlocked.Exchange(ref sure, latest.At); }
+                if (mirror == null && Clock.Ms >= mirrorAt && !Blunt) { mirror = Mirror.Of(ScreenW, ScreenH); mirrorAt = Clock.Ms + 3000; }
+                long t = Clock.Ms; if (mirror == null) { var g = Grab(latest); Took(g); GrabMs = (int)(Clock.Ms - t); Interlocked.Exchange(ref sure, g.At); hurry.WaitOne(wanted > 0 ? 5 : Math.Max(5, 50 - GrabMs)); continue; }
+                Frame f = null; int got = mirror.Next(16, (data, pitch) => f = Shrunk(data, pitch)); if (got < 0) { Unhook(); Interlocked.Exchange(ref movedAt, Clock.Ms); continue; }       // for a moment the old way
+                if (got > 0) { Took(f); GrabMs = (int)(Clock.Ms - f.At); } Interlocked.Exchange(ref sure, got > 0 ? f.At : Clock.Ms); if (got > 0 && wanted == 0) hurry.WaitOne(36);       // nobody is waiting: some twenty pictures a second are plenty
             }
-            catch (Exception) { if (stop) return; lost = true; Thread.Sleep(500); }       // the screen is gone for a moment, as when somebody connects or leaves: look again soon
+            catch (Exception) { if (stop) break; lost = true; Thread.Sleep(500); }       // the screen is gone for a moment, as when somebody connects or leaves: look again soon
+            Unhook();
+        }
+
+        public static readonly bool Blunt = Environment.GetEnvironmentVariable("YANZI_OLDEYE") != null;       // for measuring only
+        void Unhook() { var m = mirror; mirror = null; if (m != null) m.Dispose(); mirrorAt = Clock.Ms + 300; }
+
+        /// <summary>A picture handed over by Windows, made as small as the models see it.</summary>
+        Frame Shrunk(byte* data, int pitch)
+        {
+            var f = new Frame { W = W, H = H, Px = new int[W * H], At = Clock.Ms }; Native.POINT c; Native.GetCursorPos(out c); f.Cursor = new Point(c.X * W / ScreenW, c.Y * H / ScreenH); fixed (int* p = f.Px) Shrink((int*)data, pitch / 4, p); return f;
+        }
+
+        /// <summary>A new picture: what of it is news, and when that was.</summary>
+        void Took(Frame f)
+        {
+            foreach (var own in new[] { Hide, Cover }) if (own.Width > 0 && own.X < ScreenW && own.Y < ScreenH) { int x0 = Math.Max(1, own.X * W / ScreenW - 1), x1 = Math.Min(W, own.Right * W / ScreenW + 2), y1 = Math.Min(H, own.Bottom * H / ScreenH + 2); for (int y = Math.Max(0, own.Y * H / ScreenH - 1); y < y1; y++) for (int x = x0; x < x1; x++) f.Px[y * W + x] = f.Px[y * W + x0 - 1]; }
+            int gone = (int)Math.Min(16, (f.At - turned) / 250); if (gone > 0) { turned = f.At; for (int k = 0; k < past.Length; k++) { int n = 0; for (int v = past[k]; v != 0; v &= v - 1) n++; restless[k] = n >= 7; past[k] = (ushort)(past[k] << gone); } }
+            var last = latest; if (last != null) Diff(last, f, null, past); f.Moved = anchor == null ? 0 : Diff(anchor, f, restless, null).Cells; if (f.Moved > 2) { anchor = f; Interlocked.Exchange(ref movedAt, f.At); } latest = f; if (last == null || f.Moved > 0) Pulse.Beat();
+        }
+
+        void Shrink(int* src, int wide, int* dst)
+        {
+            int sw = ScreenW, sh = ScreenH, w = W, h = H; if (sw == 2 * w && sh >= 2 * h - 1 && sh <= 2 * h + 1)       // four points make one, which is how it is on most of these screens
+            {
+                Parallel.For(0, h, y => { int y0 = (int)((long)y * sh / h); int* a = src + (long)y0 * wide; int* b = src + (long)Math.Min(sh - 1, y0 + 1) * wide; int* line = dst + (long)y * w; for (int x = 0; x < w; x++) { uint p = (uint)a[2 * x], q = (uint)a[2 * x + 1], r = (uint)b[2 * x], s = (uint)b[2 * x + 1]; uint rb = ((p & 0xFF00FF) + (q & 0xFF00FF) + (r & 0xFF00FF) + (s & 0xFF00FF)) >> 2, g = ((p & 0xFF00) + (q & 0xFF00) + (r & 0xFF00) + (s & 0xFF00)) >> 2; line[x] = (int)(rb & 0xFF00FF | g & 0xFF00); } }); return;
+            }
+            Parallel.For(0, h, y =>
+            {
+                int y0 = (int)((long)y * sh / h), y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * sh / h)); int* line = dst + (long)y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int x0 = (int)((long)x * sw / w), x1 = Math.Max(x0 + 1, (int)((long)(x + 1) * sw / w)), r = 0, g = 0, b = 0, n = 0;
+                    for (int yy = y0; yy < y1; yy++) { int* row = src + (long)yy * wide; for (int xx = x0; xx < x1; xx++) { int v = row[xx]; r += (v >> 16) & 255; g += (v >> 8) & 255; b += v & 255; n++; } }
+                    line[x] = ((r / n) << 16) | ((g / n) << 8) | (b / n);
+                }
+            });
         }
 
         Frame Grab(Frame before)
@@ -75,43 +116,28 @@ namespace Yanzi
             var f = new Frame { W = W, H = H, Px = new int[W * H], At = Clock.Ms };
             Native.BitBlt(mem, 0, 0, ScreenW, ScreenH, screen, 0, 0, 0x00CC0020); Native.GdiFlush();
             Native.POINT c; Native.GetCursorPos(out c); f.Cursor = new Point(c.X * W / ScreenW, c.Y * H / ScreenH);
-            fixed (int* pinned = f.Px)
-            {
-                int* dst = pinned; int* src = bits; int sw = ScreenW, sh = ScreenH, w = W, h = H;
-                Parallel.For(0, h, y =>
-                {
-                    int y0 = (int)((long)y * sh / h), y1 = Math.Max(y0 + 1, (int)((long)(y + 1) * sh / h)); int* line = dst + (long)y * w;
-                    for (int x = 0; x < w; x++)
-                    {
-                        int x0 = (int)((long)x * sw / w), x1 = Math.Max(x0 + 1, (int)((long)(x + 1) * sw / w)), r = 0, g = 0, b = 0, n = 0;
-                        for (int yy = y0; yy < y1; yy++) { int* row = src + (long)yy * sw; for (int xx = x0; xx < x1; xx++) { int v = row[xx]; r += (v >> 16) & 255; g += (v >> 8) & 255; b += v & 255; n++; } }
-                        line[x] = ((r / n) << 16) | ((g / n) << 8) | (b / n);
-                    }
-                });
-            }
-            foreach (var own in new[] { Hide, Cover }) if (own.Width > 0 && own.X < ScreenW && own.Y < ScreenH) { int x0 = Math.Max(1, own.X * W / ScreenW - 1), x1 = Math.Min(W, own.Right * W / ScreenW + 2), y1 = Math.Min(H, own.Bottom * H / ScreenH + 2); for (int y = Math.Max(0, own.Y * H / ScreenH - 1); y < y1; y++) for (int x = x0; x < x1; x++) f.Px[y * W + x] = f.Px[y * W + x0 - 1]; }
-            if (f.At - turned >= 250) { turned = f.At; for (int k = 0; k < past.Length; k++) { int n = 0; for (int v = past[k]; v != 0; v &= v - 1) n++; restless[k] = n >= 7; past[k] <<= 1; } }
-            f.Moved = before == null ? 0 : Diff(before, f, restless, past).Cells;
-            return f;
+            fixed (int* p = f.Px) Shrink(bits, ScreenW, p); return f;
         }
 
         public Frame Latest { get { return latest; } }
 
-        /// <summary>A frame taken after this call began.</summary>
+        /// <summary>What the screen shows after this call began.</summary>
         public Frame Now()
         {
-            long t = Clock.Ms; Frame f;
-            while ((f = latest).At < t) Thread.Sleep(4);
-            return f;
+            long t = Clock.Ms, at; Interlocked.Increment(ref wanted); hurry.Set(); try { while ((at = Interlocked.Read(ref sure)) < t) Thread.Sleep(1); } finally { Interlocked.Decrement(ref wanted); }
+            Meter.Add('f', t, Clock.Ms); var f = latest; return f.At >= t ? f : new Frame { W = f.W, H = f.H, Px = f.Px, Cursor = f.Cursor, Moved = f.Moved, At = at };       // nothing has changed since: the same picture still holds
         }
+
+        /// <summary>The picture before something is done. When Windows itself says what changes, the latest one is that picture, and there is nothing to wait for.</summary>
+        public Frame Before() { var f = latest; long at = Interlocked.Read(ref sure); return mirror == null || Clock.Ms - at > 40 ? Now() : f.At >= at ? f : new Frame { W = f.W, H = f.H, Px = f.Px, Cursor = f.Cursor, Moved = f.Moved, At = at }; }
 
         public static Change Diff(Frame a, Frame b) { return Diff(a, b, null, null); }
         /// <summary>The same, leaving out what never stops moving.</summary>
         Change News(Frame a, Frame b) { return Diff(a, b, restless, null); }
 
-        static Change Diff(Frame a, Frame b, bool[] ignore, ushort[] learn)
+        static Change Diff(Frame a, Frame b, bool[] ignore, ushort[] learn, Rectangle apart = default(Rectangle))       // apart: a part that does not count, in the measure of the picture
         {
-            if (a.W != b.W || a.H != b.H) return new Change { Cells = 9999, Box = new Rectangle(0, 0, b.W, b.H) };
+            if (a.W != b.W || a.H != b.H) return new Change { Cells = 9999, Box = new Rectangle(0, 0, b.W, b.H) }; if (a.Px == b.Px) return new Change { Box = Rectangle.Empty };
             int across = (b.W + Cell - 1) / Cell; int w = b.W, h = b.H, x0 = int.MaxValue, y0 = int.MaxValue, x1 = -1, y1 = -1, cells = 0;
             fixed (int* pa = a.Px, pb = b.Px)
                 for (int cy = 0; cy < h; cy += Cell)
@@ -123,7 +149,7 @@ namespace Yanzi
                             int* ra = pa + y * w; int* rb = pb + y * w;
                             for (int x = cx; x < ex; x += 2) if (ra[x] != rb[x] && Far(ra[x], rb[x]) > 48) hits++;
                         }
-                        if (hits < 2) continue;
+                        if (hits < 2 || apart.Width > 0 && cx >= apart.X && ex <= apart.Right && cy >= apart.Y && ey <= apart.Bottom) continue;
                         int k = cy / Cell * across + cx / Cell; if (learn != null) learn[k] |= 1; if (ignore != null && ignore[k]) continue;
                         cells++; if (cx < x0) x0 = cx; if (cy < y0) y0 = cy; if (ex > x1) x1 = ex; if (ey > y1) y1 = ey;
                     }
@@ -157,22 +183,28 @@ namespace Yanzi
             var a = small(real); for (int y = a.Top; y < a.Bottom; y++) for (int x = a.Left; x < a.Right - 1; x++) if (!skip[y * W + x] && Far(f.Px[y * W + x], f.Px[y * W + x + 1]) > 120) n++; return n;
         }
 
-        public Change Settle(Frame before, int first, int quiet, int max)
+        const int Brisk = 48;       // three pictures that are all the same
+        public Change Settle(Frame before, int first, int quiet, int max, Rectangle pressed = default(Rectangle))
         {
-            long t0 = Clock.Ms, move = 0, seen = before.At;
-            while (true)
+            long t0 = Clock.Ms, seen = before.At, move = MovedAt > before.At ? MovedAt : 0; bool far = false; Frame looked = null; var apart = pressed.Width == 0 ? pressed : Rectangle.FromLTRB((pressed.X - 14) * W / ScreenW / Cell * Cell, (pressed.Y - 14) * H / ScreenH / Cell * Cell, (pressed.Right + 14) * W / ScreenW / Cell * Cell + Cell, (pressed.Bottom + 14) * H / ScreenH / Cell * Cell + Cell);
+            Interlocked.Increment(ref wanted); hurry.Set(); try
             {
-                var f = latest; long now = Clock.Ms;
-                if (f.At > seen)
+                while (true)
                 {
-                    seen = f.At;
-                    if (f.Moved > Still) move = f.At;
-                    else if (move == 0 && f.At > t0 && News(before, f).Cells > 0) move = f.At;
+                    var f = latest; long now = Clock.Ms, m = MovedAt; if (m > before.At && m > move) move = m; if (move == 0 && f.At > seen) { seen = f.At; if (News(before, f).Cells > 0) move = f.At; }
+                    // Something beyond the thing that was pressed is different: that is what the press has brought, and it is enough that this has come to rest. As long as only the button itself looks pressed, the real thing may still be on its way.
+                    if (mirror != null && move != 0 && !far && f != looked) { looked = f; far = Diff(before, f, restless, null, apart).Cells > 6; }
+                    int rest = far ? Math.Min(quiet, Brisk) : quiet; if (now - t0 >= max || move != 0 && now - move >= rest || move == 0 && now - t0 >= first) break; Thread.Sleep(3);
                 }
-                if (now - t0 >= max || (move != 0 && now - move >= quiet) || (move == 0 && now - t0 >= first)) break;
-                Thread.Sleep(8);
             }
-            return News(before, latest);
+            finally { Interlocked.Decrement(ref wanted); }
+            long end = Clock.Ms, still = Math.Min(end, Math.Max(t0, move)); Meter.Add('r', t0, still); Meter.Add('q', still, end); return News(before, latest);
+        }
+
+        /// <summary>Before something is read as a whole, or a model is shown the screen: whatever still moves comes to rest first. The time that has gone by already counts.</summary>
+        public void Rest(int quiet = 130, int max = 1500)
+        {
+            long t = Clock.Ms; Interlocked.Increment(ref wanted); hurry.Set(); try { while (Clock.Ms - MovedAt < quiet && Clock.Ms - t < max) Thread.Sleep(3); } finally { Interlocked.Decrement(ref wanted); } if (Clock.Ms > t) Meter.Add('q', t, Clock.Ms);
         }
 
         /// <summary>The frame without what is the person's own business: their windows turn grey, whatever lies on top of them stays.</summary>
@@ -204,7 +236,8 @@ namespace Yanzi
             }
         }
 
-        public static byte[] Jpeg(Frame f, int width, long quality, bool cursor)
+        public static byte[] Jpeg(Frame f, int width, long quality, bool cursor) { return Meter.In('j', () => Jpeg7(f, width, quality, cursor)); }
+        static byte[] Jpeg7(Frame f, int width, long quality, bool cursor)
         {
             using (var full = new Bitmap(f.W, f.H, PixelFormat.Format32bppRgb))
             {

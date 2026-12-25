@@ -353,7 +353,7 @@ namespace Yanzi
         /// <summary>The same table is being written once more into the page that has it already: the new one takes the place of the old one, and is not put behind it.</summary>
         void Renew(Win page, string text, Outcome o)
         {
-            string first = First(text); bool paper = string.Equals(page.App, "notepad", StringComparison.OrdinalIgnoreCase) && !Dialog(page); if (paper && first.Length > 3 && text.Contains("⏎") && penned.Contains(first)) { var doc = reader.Focused(); string has = doc == null || doc.Kind != "文档" && doc.Kind != "输入框" ? "" : doc.Value; if (has.Trim('\r', '\n').Length > first.Length && First(has) == first) { Hand.Press("ctrl+a"); Thread.Sleep(40); Add(o, "这一页里已经有同样开头的内容，整篇换成了新的"); } }
+            string first = First(text); bool paper = string.Equals(page.App, "notepad", StringComparison.OrdinalIgnoreCase) && !Dialog(page); if (paper && first.Length > 3 && text.Contains("⏎") && penned.Contains(first)) { var doc = reader.Focused(); string has = doc == null || doc.Kind != "文档" && doc.Kind != "输入框" ? "" : doc.Value; if (has.Trim('\r', '\n').Length > first.Length && First(has) == first) { Hand.Press("ctrl+a"); Nap.Fixed(40); Add(o, "这一页里已经有同样开头的内容，整篇换成了新的"); } }
             if (paper && first.Length > 3) penned.Add(first);
         }
     }
@@ -363,7 +363,7 @@ namespace Yanzi
         /// <summary>`next`: what was shown with the first one, done for all the others. Nobody looks in between, but every step is carried out and checked like any other.</summary>
         Outcome Repeat(Act a)
         {
-            return body.Others(a, x => { while (Person.Busy && !stop.IsCancellationRequested) Thread.Sleep(60); Say(Grammar.Plain(x, null)); var r = Step(x); log.Add(r.Ok ? "act" : "miss", x.Raw + (r.Ok ? (r.Note.Length > 0 ? " → " + r.Note : " → 完成") : " → 没做成：" + r.Note), "ms", r.Ms, "by", "each " + body.Which); return r; }, () => stop.IsCancellationRequested);
+            return body.Others(a, x => { Yield8(); Say(Grammar.Plain(x, null)); var r = Step(x); log.Add(r.Ok ? "act" : "miss", x.Raw + (r.Ok ? (r.Note.Length > 0 ? " → " + r.Note : " → 完成") : " → 没做成：" + r.Note), "ms", r.Ms, "by", "each " + body.Which); return r; }, () => stop.IsCancellationRequested || turned8);
         }
     }
 }

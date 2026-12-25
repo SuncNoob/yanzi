@@ -19,6 +19,17 @@ namespace Yanzi
         [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IServices { [PreserveSig] int QueryService(ref Guid service, ref Guid kind, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
         [ComImport, Guid("00000114-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] interface IOleWindow { [PreserveSig] int GetWindow(out IntPtr window); [PreserveSig] int ContextSensitiveHelp(bool enter); }
 
+        static int waiting;
+        /// <summary>
+        /// The Explorer answers in its own time. Asked in the moment when a window of it is just coming up, it once kept everybody waiting for twenty seconds.
+        /// So the question is put on a thread of its own, and nobody waits longer than that for the answer.
+        /// </summary>
+        public static T Within<T>(int ms, T otherwise, Func<T> ask)
+        {
+            if (waiting > 4) return otherwise; var said = otherwise; var done = new System.Threading.ManualResetEvent(false); System.Threading.Interlocked.Increment(ref waiting);
+            var t = new System.Threading.Thread(() => { try { said = ask(); } catch (Exception e) { Trace.WriteLine("explorer: " + e.Message); } finally { System.Threading.Interlocked.Decrement(ref waiting); done.Set(); } }) { IsBackground = true }; t.Start(); return done.WaitOne(ms) ? said : otherwise;
+        }
+
         /// <summary>The folder view a window shows. One window can hold several tabs, each with a view of its own, and only one of them is in front. Null when it shows no folder.</summary>
         public static dynamic View(IntPtr window)
         {

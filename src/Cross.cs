@@ -257,7 +257,7 @@ namespace Yanzi
         /// <summary>Files that were to be renamed, moved or copied: a step that was refused stays owed until one of that kind has worked.</summary>
         void Count1(Act a, Outcome o)
         {
-            if (a.Verb == "rename" || a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip") { if (o.Ok) { deeds.Add(a.Verb); owed.RemoveAll(x => x.Key == a.Verb); } else if (!owed.Any(x => x.Value == a.Raw)) owed.Add(new KeyValuePair<string, string>(a.Verb, a.Raw)); return; }
+            if (a.Verb == "rename" || a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip" || a.Verb == "mkdir") { if (o.Ok) { deeds.Add(a.Verb); owed.RemoveAll(x => x.Key == a.Verb); } else if (!owed.Any(x => x.Value == a.Raw)) owed.Add(new KeyValuePair<string, string>(a.Verb, a.Raw)); return; }
             if (o.Ok && (a.Verb == "drag" || a.Verb == "key" && Regex.IsMatch(a.Text, @"\bf2\b|ctrl\+[vx]\b", RegexOptions.IgnoreCase) || (a.Verb == "click" || a.Verb == "double" || a.Verb == "right") && byhand1.IsMatch(a.Target))) { owed.Clear(); deeds.Add("rename"); deeds.Add("move"); deeds.Add("copy"); }
         }
 

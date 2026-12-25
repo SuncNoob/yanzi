@@ -21,13 +21,13 @@ namespace Yanzi
                 var none = new List<string>(); var from = Disk.Find(a.Target.Trim().TrimEnd('\\'), here, none, true); if (from.Count == 0 || none.Count > 0) throw new Miss("没有找到 " + string.Join("、", none.DefaultIfEmpty(a.Target)) + "，没有压缩"); Add(o, Zip.Pack(from, a.To, here, put, many, p => made.Contains(p) || File.GetCreationTime(p) >= Since));
             }
             catch (UnauthorizedAccessException e) { throw new Miss("没有权限：" + e.Message); } catch (InvalidDataException) { throw new Miss("这个压缩包坏了，或者是不认识的格式"); } catch (IOException e) { throw new Miss("没做成：" + e.Message); }
-            finally { foreach (var f in put) made.Add(f); if (put.Count > 0) eye.Settle(eye.Latest, 200, 120, 900); }
+            finally { foreach (var f in put) made.Add(f); if (put.Count > 0) { Disk.Show8(put); eye.Settle(eye.Latest, 200, 120, 900); } }
         }
 
         /// <summary>The archive that the window in front shows the inside of, as if it were a folder.</summary>
         static string Inside1()
         {
-            if (Windows.Describe(Native.GetForegroundWindow()).Class != "CabinetWClass") return null; try { dynamic w = Folder.View(Native.GetForegroundWindow()); if (w == null) return null; string p = w.Document.Folder.Self.Path; int at = p.IndexOf(".zip", StringComparison.OrdinalIgnoreCase); if (at < 0) return null; p = p.Substring(0, at + 4); return File.Exists(p) ? p : null; } catch (Exception e) { System.Diagnostics.Trace.WriteLine("explorer: " + e.Message); return null; }
+            if (Windows.Describe(Native.GetForegroundWindow()).Class != "CabinetWClass") return null; IntPtr front = Native.GetForegroundWindow(); return Folder.Within<string>(2500, null, () => { dynamic w = Folder.View(front); if (w == null) return null; string p = w.Document.Folder.Self.Path; int at = p.IndexOf(".zip", StringComparison.OrdinalIgnoreCase); if (at < 0) return null; p = p.Substring(0, at + 4); return File.Exists(p) ? p : null; });
         }
 
         static readonly Regex like2 = new Regex(@"(?<what>[^，。；;、：:（()）\n]{1,24}?)\s*[（(][^（）()\n]{0,40}?(?:像|比如|例如|形如|类似于?)\s*[「“""]?(?<as>[A-Za-z0-9][A-Za-z0-9._\-/:]{1,19})[」”""]?[^（）()\n]{0,16}[）)]");
@@ -54,7 +54,7 @@ namespace Yanzi
             string asked = Key(label); if (asked.Length < 2 || Web(Windows.Describe(Native.GetForegroundWindow()))) return; foreach (Match m in like2.Matches(Goal))
             {
                 string what = Key(m.Groups["what"].Value); if (what.Length < 2 || !what.Contains(asked) && !asked.Contains(what)) continue; var shape = Shape5(m.Groups["as"].Value); if (shape.IsMatch(v)) return;
-                var seen = reader.Read(900, true); if (!seen.Items.Concat(seen.Away).Any(i => Key(i.Name).Contains(asked) && Key(i.Name) != asked)) { Thread.Sleep(350); seen = reader.Read(900, true); }       /* a page that has only just come */ foreach (var n in seen.Items.Concat(seen.Away).Select(i => Bald(i.Name)).Where(n => n.Length <= label.Length + 8 && Key(n) != asked && Key(n).Contains(asked)).Distinct().Take(4).ToList())
+                var seen = reader.Read(900, true); if (!seen.Items.Concat(seen.Away).Any(i => Key(i.Name).Contains(asked) && Key(i.Name) != asked)) { Nap.Fixed(350); seen = reader.Read(900, true); }       /* a page that has only just come */ foreach (var n in seen.Items.Concat(seen.Away).Select(i => Bald(i.Name)).Where(n => n.Length <= label.Length + 8 && Key(n) != asked && Key(n).Contains(asked)).Distinct().Take(4).ToList())
                 {
                     string w; try { Carry(new Act { Verb = "get", Target = n, Raw = "get " + n }, before); } catch (Miss) { continue; } if (!sheets.Got.TryGetValue("", out w) || !shape.IsMatch(w)) continue;
                     sheets.Alias(Yanzi.Scene.Cut(label, 60)); if (name != null) sheets.Alias(name); Notes.Add("「" + (name ?? label) + "」是 " + w); o.Note = "是「" + w + "」。目标说像 " + m.Groups["as"].Value + " 这样，所以取的是「" + n + "」；「" + label + "」写的是 " + v; return;

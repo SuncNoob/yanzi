@@ -23,7 +23,29 @@ namespace Yanzi
         {
             var o = new List<string>(); if (string.IsNullOrEmpty(text) || text.Length > 400000) return o; Days(text, today, o); Hours(text, o); if (travels.IsMatch(text)) Trip(text, today, o);
             foreach (Match m in mobile.Matches(text)) { int n = m.Value.Count(char.IsDigit); if (n != 11 && Regex.IsMatch(m.Value, @"[ \-]") | Near(text, m.Index)) o.Add("「" + m.Value.Trim() + "」" + (n < 11 ? "只有 " : "有 ") + n + " 位数字，手机号应该是 11 位。对的号码只有他知道：要替他改好就 ask 他，不要自己补"); }
-            var cut = Regex.Matches(text, @"(?<![\d.])\d\.\d{2,}[Ee]\+1[1-9](?!\d)"); if (cut.Count > 0) o.Insert(0, "「" + cut[0].Value + "」这样的有 " + cut.Count + " 个：是 Excel 把长号码当数字存成了科学计数法，后面几位已经丢了，从这份文件里变不回来，只能从别处找原来的号码，不许自己补"); foreach (var t in Tables(text)) { Sums(t, o); Twice(t, o); } return o.Distinct().Take(24).ToList();
+            var cut = Regex.Matches(text, @"(?<![\d.])\d\.\d{2,}[Ee]\+1[1-9](?!\d)"); if (cut.Count > 0) o.Insert(0, "「" + cut[0].Value + "」这样的有 " + cut.Count + " 个：是 Excel 把长号码当数字存成了科学计数法，后面几位已经丢了，从这份文件里变不回来，只能从别处找原来的号码，不许自己补"); Worked(text, o); foreach (var t in Tables(text)) { Sums(t, o); Twice(t, o); } return o.Distinct().Take(24).ToList();
+        }
+
+        static readonly Regex numbered8 = new Regex(@"^\s*(?<n>\d{1,2})\s*[.．、)）·•]\s*(?=\S)"), equation8 = new Regex(@"^\s*(?:[^\d=＝]{0,16}[:：]\s*)?(?<e>[\d(（][\d\s.,+＋\-−–×xX*÷/()（）]*[\d)）])\s*[=＝]\s*(?<r>-?\d[\d,]*(?:\.\d+)?)\s*(?:元|块)?\s*$");
+        /// <summary>Sums on lines of their own, as in homework and on bills, worked out once more.</summary>
+        static void Worked(string text, List<string> o)
+        {
+            if (text.IndexOf('=') < 0 && text.IndexOf('＝') < 0) return; var l = text.Split('\n').SelectMany(x => x.Split('|')).Select(x => x.Trim()).Where(x => x.Length > 0 && x.Length < 90).ToList(); var at = l.Select(x => numbered8.Match(x)).Where(m => m.Success).Select(m => int.Parse(m.Groups["n"].Value)).ToList(); bool listed = at.Count >= 3 && at.Select((n, i) => n == i + 1).All(x => x); int all = 0; var bad = new List<string>(); var c = CultureInfo.InvariantCulture;
+            foreach (var x in l) { var n = listed ? numbered8.Match(x) : Match.Empty; string line = n.Success ? x.Substring(n.Length) : x; var m = equation8.Match(line); if (!m.Success) continue; string e = m.Groups["e"].Value; int i = 0; double v; if (!Regex.IsMatch(e, @"[\d)）]\s*[+＋\-−–×xX*÷/]\s*[\d(（]") || !Sum8(e, ref i, out v) || i < e.Length) continue; string r = m.Groups["r"].Value.Replace(",", ""); double said = double.Parse(r, c); int dot = r.IndexOf('.'); if (e.IndexOfAny("÷/".ToCharArray()) >= 0 && said == Math.Floor(v)) { all++; continue; } all++; if (Math.Abs(v - said) > Math.Pow(10, dot < 0 ? 0 : -(r.Length - dot - 1)) * 0.501 + Math.Abs(v) * 1e-9 || dot < 0 && Math.Abs(v - said) > 1e-6 && Math.Abs(v - Math.Round(v)) < 1e-9) bad.Add((n.Success ? "第 " + n.Groups["n"].Value + " 题 " : "") + "「" + line.Trim() + "」应该是 " + Math.Round(v, 4).ToString("0.####", c)); }
+            if (bad.Count > 0) o.Add("算式程序验算过 " + all + " 个，不对的 " + bad.Count + " 个：" + string.Join("；", bad.Take(20)) + (all > bad.Count ? "。别的 " + (all - bad.Count) + " 个都对" : "")); else if (all > 2) o.Add("算式程序验算过 " + all + " 个，都对");
+        }
+        static bool Sum8(string s, ref int i, out double v)
+        {
+            v = 0; double t; if (!Term8(s, ref i, out v)) return false; while (true) { while (i < s.Length && s[i] == ' ') i++; if (i >= s.Length || "+＋-−–".IndexOf(s[i]) < 0) return true; bool plus = "+＋".IndexOf(s[i]) >= 0; i++; if (!Term8(s, ref i, out t)) return false; v = plus ? v + t : v - t; }
+        }
+        static bool Term8(string s, ref int i, out double v)
+        {
+            v = 0; double t; if (!Part8(s, ref i, out v)) return false; while (true) { while (i < s.Length && s[i] == ' ') i++; if (i >= s.Length || "×xX*÷/".IndexOf(s[i]) < 0) return true; bool times = "×xX*".IndexOf(s[i]) >= 0; i++; if (!Part8(s, ref i, out t) || !times && t == 0) return false; v = times ? v * t : v / t; }
+        }
+        static bool Part8(string s, ref int i, out double v)
+        {
+            v = 0; while (i < s.Length && s[i] == ' ') i++; if (i >= s.Length) return false; if (s[i] == '(' || s[i] == '（') { i++; if (!Sum8(s, ref i, out v)) return false; while (i < s.Length && s[i] == ' ') i++; if (i >= s.Length || s[i] != ')' && s[i] != '）') return false; i++; return true; }
+            var m = Regex.Match(s.Substring(i), @"^\d[\d,]*(?:\.\d+)?"); if (!m.Success) return false; i += m.Length; return double.TryParse(m.Value.Replace(",", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out v);
         }
 
         const string amount = @"\d[\d,]*(?:\.\d+)?\s*[%％]?\s*(?:(?:h|kg|km)(?![A-Za-z])|[元天张件人个年月套台次份倍小时分钟]{0,2})"; static readonly Regex worked = new Regex(@"(?<![\d.,/\-])(?<!\d\s*[:：])(?<!(?:[+＋−–×*÷/加减乘除扣]|[\d）)％%\u4e00-\u9fff]\s*[xX\-])\s*[^\d\s+＋\-−–×*÷/=＝≈，。；：:,;]{0,10}\s*)(?<e>" + amount + @"(?:\s*[+＋\-−–×xX*÷/]\s*" + amount + @")+)\s*(?<q>[=＝≈])\s*(?<r>-?\d[\d,]*(?:\.\d+)?)\s*(?<p>[%％])?"), part = new Regex(@"(?<o>[+＋\-−–×xX*÷/])?\s*(?<n>\d[\d,]*(?:\.\d+)?)\s*(?<p>[%％])?");

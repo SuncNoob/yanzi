@@ -5,7 +5,7 @@ $as = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$y\yanzi.exe")); $any
 function T($name) { $as.GetType("Yanzi.$name") }
 function Say($name, $good, $got) { if ($good) { "ok     $name" } else { $script:bad++; $g = "$got"; "WRONG  $name : $($g.Substring(0, [Math]::Min(700, $g.Length)) -replace "`n", ' / ')" } }
 function Do1($type, $m, $a) { try { , (T $type).GetMethod($m, $any).Invoke($null, [object[]]$a) } catch { "MISS $($_.Exception.GetBaseException().Message)" } }
-function Told($s) { if ($s -is [string]) { return $s }; "$((T 'Stock').GetField('Title', $any).GetValue($s))`n$((T 'Stock').GetField('Text', $any).GetValue($s))`n$(@((T 'Stock').GetField('Sure', $any).GetValue($s)) -join "`n")" }
+function Told($s) { if ($s -is [string]) { return $s }; "$((T 'Stock').GetField('Title', $any).GetValue($s))`n$((T 'Stock').GetProperty('Text').GetValue($s, $null))`n$(@((T 'Stock').GetField('Sure', $any).GetValue($s)) -join "`n")" }
 Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Drawing; using System.Drawing.Imaging; using System.Runtime.InteropServices;

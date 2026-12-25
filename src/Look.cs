@@ -22,7 +22,7 @@ namespace Yanzi
         static readonly Lazy<HttpClient> http = new Lazy<HttpClient>(() =>
         {
             Access.Net(); var c = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true, MaxAutomaticRedirections = 6, UseCookies = false, AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate }) { Timeout = TimeSpan.FromSeconds(8) };
-            c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) yanzi/1.0"); c.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"); c.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6"); return c;
+            c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) yanzi/1.1"); c.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5"); c.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.6"); return c;
         });
 
         /// <summary>A public page: no address of this computer or of the network it is in.</summary>
@@ -34,7 +34,8 @@ namespace Yanzi
             return Task.Run(async () => { if (!Public(url)) return true; try { using (var most = new CancellationTokenSource(ms)) using (var r = await http.Value.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, most.Token).ConfigureAwait(false)) return true; } catch (HttpRequestException) { return false; } catch (OperationCanceledException) { return false; } });
         }
 
-        static async Task<KeyValuePair<string, string>> Get(string url, CancellationToken stop)
+        static async Task<KeyValuePair<string, string>> Get(string url, CancellationToken stop) { long t = Clock.Ms; try { return await Get7(url, stop).ConfigureAwait(false); } finally { Meter.Add('n', t, Clock.Ms); } }
+        static async Task<KeyValuePair<string, string>> Get7(string url, CancellationToken stop)
         {
             using (var r = await http.Value.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false))
             {

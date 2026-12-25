@@ -79,7 +79,7 @@ namespace Yanzi
         /// <summary>The trains on the page in front, as soon as they are there.</summary>
         public Stock Trains9(Rails.Ride ask)
         {
-            string s = null, text = ""; for (long t = Clock.Ms; ; Thread.Sleep(200)) { text = reader.Whole(400000) ?? ""; s = Rails.Lines(text, ask); if (s != null && Clock.Ms - t > 300) break; if (Regex.IsMatch(text, "没有查询到|没有符合|很抱歉") || Clock.Ms - t > 9000) break; }
+            string s = null, text = ""; for (long t = Clock.Ms; ; Nap.For(200)) { text = reader.Whole(400000) ?? ""; s = Rails.Lines(text, ask); if (s != null && Clock.Ms - t > 300) break; if (Regex.IsMatch(text, "没有查询到|没有符合|很抱歉") || Clock.Ms - t > 9000) break; }
             if (s == null) throw new Miss("12306 开着，可是没有列出车次。看一眼画面，或者换个地方查"); return new Stock { Title = "12306 上 " + ask.Day.ToString("M 月 d 日") + " " + ask.From + "到" + ask.To + (ask.Said.Length > 0 ? "（" + ask.Said + "）" : "") + "的车，按开车时间排。同一趟车停好几站的，只列最常用的那一站。候补是卖完了要排队", Text = s, Address = Address() };
         }
     }

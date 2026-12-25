@@ -18,6 +18,13 @@ namespace Yanzi
 
         static readonly Regex apart = new Regex(@"\s*[,，、;；]\s*|(?<=\.\w{1,6})\s+(?=\S)|(?<=」)\s*(?=「)"), counter = new Regex("\uE010(\\d*)\uE011"), order = new Regex(@"\{\s*(?:序号|编号|数字|顺序号|index|num|n|i|#)\s*(?:[:：]\s*(\d+))?\s*\}", RegexOptions.IgnoreCase);
         static bool There(string p) { return File.Exists(p) || Directory.Exists(p); }
+
+        /// <summary>Files have come, gone or changed their names. A window that shows their folder hears of it at once, and not when it next looks.</summary>
+        internal static void Show8(IEnumerable<string> paths)
+        {
+            try { foreach (var dir in paths.Select(p => { try { return Path.GetDirectoryName(p.TrimEnd('\\')); } catch (ArgumentException) { return null; } catch (PathTooLongException) { return null; } }).Where(x => x != null && x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList()) Native.SHChangeNotify(0x1000, 0x3005, dir, null); }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
         static bool Alike(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
 
         /// <summary>{序号} is worked out here, not a name to look up. Hides it until then.</summary>
@@ -76,6 +83,21 @@ namespace Yanzi
             var clash = places.Where(There).Select(Path.GetFileName).ToList(); if (clash.Count > 0) { lock (inway4) foreach (var p in places.Where(There)) inway4.Add(p); throw new Miss("那里已经有同名的 " + string.Join("、", clash) + "，没有" + verb + "。盖掉原来就有的文件我不做，也不要给它改名让位：没有同名的照样" + verb + "，这几个最后说明没有" + verb); } if (files.Count > 200) many(files.Count, dir); bool made = !Directory.Exists(dir); if (made) { Directory.CreateDirectory(dir); Undo.Made(dir); }
             int r = Do(copy ? 2u : 1u, files, places); var bad = Enumerable.Range(0, files.Count).Where(i => !There(places[i]) || copy != There(files[i]) || copy && File.Exists(files[i]) && new FileInfo(files[i]).Length != new FileInfo(places[i]).Length).Select(i => Path.GetFileName(files[i])).ToList(); for (int i = 0; i < files.Count; i++) if (There(places[i])) gone[files[i]] = places[i]; if (r != 0 || bad.Count > 0) throw new Miss("没有全部" + verb + "成，没成的：" + string.Join("、", bad.DefaultIfEmpty("系统说错误 " + r)) + Why(files.Where(f => bad.Contains(Path.GetFileName(f)))));
             string list = string.Join("、", files.Take(20).Select(Path.GetFileName)) + (files.Count > 20 ? " 等" : ""), old = Path.GetDirectoryName(files[0]); return (made ? "新建了文件夹 " + Path.GetFileName(dir) + "，" : "") + verb + "了 " + files.Count + " 个：" + list + (named ? "，新名字 " + Path.GetFileName(target) : "") + (copy ? "，在 " + dir + "；原来的都还在" : "；原处还有：" + Rest(old, 160));
+        }
+
+        static readonly Regex called8 = new Regex(@"「[^「」]+」|“[^“”]+”|""[^""]+""|[^,，、;；⏎\r\n]+");
+        /// <summary>New folders, several at once, and whatever is missing above them. One that is there already is no mistake. A bare name that follows one with a path lies beside that one.</summary>
+        public static string Make8(string names, string into, string here, List<string> made)
+        {
+            string home = into != null && into.Trim().Length > 0 ? Full(into, here) : here, beside = null; var all = new List<string>();
+            foreach (Match m in called8.Matches(names))
+            {
+                string part = m.Value.Trim().Trim('「', '」', '“', '”', '"').Trim().Replace('/', '\\').TrimEnd('\\'); if (part.Length == 0) continue; bool way = part.IndexOf('\\') >= 0; if (Regex.IsMatch(part, "^[A-Za-z]:$")) throw new Miss("「" + part + "」是盘，不是文件夹"); string p = way || beside == null ? Full(part, home) : Path.Combine(beside, part);
+                foreach (var one in p.Substring(Path.GetPathRoot(p).Length).Split('\\')) if (one.Trim().Length == 0 || one.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new Miss("「" + part + "」不能当文件夹的名字，一个都没有建"); if (way) beside = Path.GetDirectoryName(p); all.Add(p);
+            }
+            if (all.Count == 0) throw new Miss("没有说要建哪个文件夹"); all = all.Distinct(StringComparer.OrdinalIgnoreCase).ToList(); Mine(all, "建"); foreach (var p in all) { string root = Path.GetPathRoot(p); if (!Directory.Exists(root)) throw new Miss("没有这个盘：" + root); for (string q = p; q != null; q = Path.GetDirectoryName(q)) if (File.Exists(q)) throw new Miss("那里已经有一个叫「" + Path.GetFileName(q) + "」的文件，建不了同名的文件夹"); }
+            var old = new List<string>(); foreach (var p in all) { var up = new Stack<string>(); for (string q = p; q != null && !Directory.Exists(q); q = Path.GetDirectoryName(q)) up.Push(q); if (up.Count == 0) { if (!made.Contains(p, StringComparer.OrdinalIgnoreCase)) old.Add(p); continue; } Directory.CreateDirectory(p); foreach (var q in up) { Undo.Made(q); made.Add(q); } }
+            Func<List<string>, string> told = l => string.Join("；", l.GroupBy(Path.GetDirectoryName, StringComparer.OrdinalIgnoreCase).Select(x => x.Key + " 里：" + string.Join("、", x.Take(30).Select(Path.GetFileName)) + (x.Count() > 30 ? " 等 " + x.Count() + " 个" : ""))); return (made.Count > 0 ? "新建了 " + made.Count + " 个文件夹。" + told(made) : "") + (old.Count > 0 ? (made.Count > 0 ? "。" : "") + "本来就有的：" + told(old) : "");
         }
 
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink { }

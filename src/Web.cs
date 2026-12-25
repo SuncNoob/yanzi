@@ -35,7 +35,7 @@ namespace Yanzi
         /// <summary>One cell of a table on the page in front, by what its row and its column are called: .tokyo 的 TLD Manager. null when there is no such table.</summary>
         string Crossed(string row, string col)
         {
-            for (; ; Thread.Sleep(150))
+            for (; ; Nap.For(150))
             {
                 foreach (var g in reader.Grids().OrderByDescending(x => x.Count))
                 {
@@ -49,7 +49,7 @@ namespace Yanzi
         /// <summary>The icon of the tab in front turns for as long as its page is loading. That is the same in every language.</summary>
         bool Turning(Win front)
         {
-            var tab = reader.Read(900).Items.FirstOrDefault(i => i.Kind == "标签页" && i.On && i.Window == front.Handle); if (tab == null) return false; var a = eye.Now(); Thread.Sleep(40);
+            var tab = reader.Read(900).Items.FirstOrDefault(i => i.Kind == "标签页" && i.On && i.Window == front.Handle); if (tab == null) return false; var a = eye.Now(); Nap.Fixed(40);
             return eye.Changed(a, eye.Now(), new Rectangle(tab.Box.X, tab.Box.Y, Math.Min(tab.Box.Width / 2, tab.Box.Height * 3 / 2), tab.Box.Height)) > 2;
         }
 
@@ -64,15 +64,35 @@ namespace Yanzi
         /// <summary>The address of the page in front.</summary>
         string Address() { IntPtr h = Native.GetForegroundWindow(); if (!Web(Windows.Describe(h))) return null; var page = Sheet(reader.Read(900), h); return page == null ? null : page.Value; }
 
+        /// <summary>What comes after this step, as soon as anybody has said so.</summary>
+        public Func<Act> Ahead8;
+        string bound8; Rectangle stands8; long stood8, peered8, early8;       // bound8: the site that has been asked for. early8: when somebody went on although the page was still loading
+        /// <summary>The page is still loading, but what the next step presses or fills in is there, once, and has stopped moving: nobody waits for the rest. What is to be read may still be on its way, so reading waits for all of it.</summary>
+        bool Near8(Win front)
+        {
+            if (Ahead8 == null || Clock.Ms - peered8 < 90) return false; peered8 = Clock.Ms; var n = Ahead8(); if (n == null || n.Verb != "click" && n.Verb != "fill" || string.IsNullOrEmpty(n.Target) || n.Target.IndexOf('{') >= 0 || numbered.IsMatch(n.Target) || spot.IsMatch(n.Target)) return false;
+            var all = reader.Read(700); var page = Sheet(all, front.Handle); if (page == null) return false; if (bound8 != null) { Uri at; if (!Uri.TryCreate(page.Value ?? "", UriKind.Absolute, out at) || !Bare8(at.Host).Equals(Bare8(bound8), StringComparison.OrdinalIgnoreCase)) return false; }
+            string name = n.Target.Trim(' ', '「', '」', '"'), want = Key(name), less = Key(sort.Replace(name, "")); bool field = n.Verb == "fill", seeks = field && searching.IsMatch(name); if (want.Length == 0) return false;
+            var hits = all.Items.Where(i => i != page && !i.Words && !i.Disabled && page.Box.Contains(i.Center) && (field ? i.Kind == "输入框" : i.Kind == "链接" || i.Kind == "按钮" || i.Kind == "菜单项" || i.Kind == "标签页") && (Key(i.Name) == want || less.Length > 1 && Key(i.Name) == less || seeks && searching.IsMatch(i.Name))).GroupBy(i => i.Center.X / 40 + "," + i.Center.Y / 24).ToList();
+            if (hits.Count != 1) { stands8 = Rectangle.Empty; return false; } var box = hits[0].First().Box; if (box != stands8) { stands8 = box; stood8 = Clock.Ms; return false; } if (Clock.Ms - stood8 < 150) return false; stands8 = Rectangle.Empty; early8 = Clock.Ms; return true;
+        }
+        static string Bare8(string host) { return host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? host.Substring(4) : host; }
+        /// <summary>It was filled in while the page was still loading, and some pages wipe their fields when their programs come to life. Then it is done once more, on the finished page.</summary>
+        Outcome Kept8(Act a, Outcome o)
+        {
+            if (a.Verb != "fill" || !o.Ok || early8 == 0 || Clock.Ms - early8 > 5000) return o; early8 = 0; string want = Key(a.Text ?? ""); if (want.Length == 0 || want.IndexOf('=') >= 0) return o; var front = Windows.Describe(Native.GetForegroundWindow()); Nap.Fixed(90);
+            var on = reader.Focused(); if (on != null && on.Kind == "输入框" && (on.Password || Key(on.Value ?? "").Contains(want))) return o; if (!Loaded(5000)) return o; on = reader.Focused(); if (on != null && on.Kind == "输入框" && Key(on.Value ?? "").Contains(want)) return o; var again = Carry(a, eye.Now()); Add(again, "网页那时还没加载完，填的字被它清掉了，又填了一次"); return again;
+        }
+
         /// <summary>Waits until the page in front has loaded and there is something on it. False when that takes too long. from: the address of the page that is being left; for as long as it still stands there, the new one has not come.</summary>
         bool Loaded(int ms, string from = null)
         {
-            long shown = -1; bool woke = false; for (long t = Clock.Ms, calm = -1; ; Thread.Sleep(30))
+            long shown = -1; bool woke = false; for (long t = Clock.Ms, calm = -1; ; Nap.For(30))
             {
-                var front = Beneath(Windows.Describe(Native.GetForegroundWindow())); if (!Web(front)) return true; if (from == null && endless == front.Handle + front.Title) { Entire(front); return true; } int letters = reader.Page(front.Handle); bool turning = Turning(front); if (letters > 0 && !turning) { endless = null; Entire(front); return true; }
-                if (turning) calm = -1; else if (calm < 0) calm = Clock.Ms; if (letters > 0 && shown < 0 && (from == null || Address() != from)) shown = Clock.Ms;
+                var front = Beneath(Windows.Describe(Native.GetForegroundWindow())); if (!Web(front)) return true; if (from == null && endless == front.Handle + front.Title) { Entire(front); return true; } long t1 = Clock.Ms; int letters = reader.Page(front.Handle); long t2 = Clock.Ms; bool turning = Turning(front); if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("  page at " + (t1 - t) + ": " + letters + " letters in " + (t2 - t1) + " ms, " + (turning ? "turning" : "still") + " after " + (Clock.Ms - t2)); if (letters > 0 && !turning) { endless = null; Entire(front); return true; }
+                if (turning) calm = -1; else if (calm < 0) calm = Clock.Ms; if (letters > 0 && shown < 0 && (from == null || Address() != from)) shown = Clock.Ms; if (turning && shown >= 0 && Near8(front)) return true;
                 if (letters == 0 && calm >= 0 && Clock.Ms - calm > 1500) { Entire(front); return true; }       // a page of nothing but pictures
-                if (shown >= 0 && !woke && Clock.Ms - shown > 1300) { woke = true; reader.Wake(front.Handle); Thread.Sleep(260); letters = reader.Page(front.Handle); if (letters >= 800) { endless = front.Handle + front.Title; return true; } }
+                if (shown >= 0 && !woke && Clock.Ms - shown > 1300) { woke = true; reader.Wake(front.Handle); Nap.Fixed(260); letters = reader.Page(front.Handle); if (letters >= 800) { endless = front.Handle + front.Title; return true; } }
                 if (shown >= 0 && letters > 200 && Clock.Ms - shown > 2500) { endless = front.Handle + front.Title; Entire(front); return true; }       // one that never stops loading
                 if (Clock.Ms - t > ms) { bool some = Entire(front); if (some) endless = front.Handle + front.Title; return some; }
             }
@@ -84,7 +104,7 @@ namespace Yanzi
         /// Moving the focus makes it catch up. Only for a page that has just come. True when there is something to read.</summary>
         bool Entire(Win front)
         {
-            double view; int letters, turns = 1; if (Clock.Ms - came < 15000 || endless == front.Handle + front.Title) reader.Wake(front.Handle); for (long t = Clock.Ms; ; Thread.Sleep(80))
+            double view; int letters, turns = 1; if (Clock.Ms - came < 15000 || endless == front.Handle + front.Title) reader.Wake(front.Handle); for (long t = Clock.Ms; ; Nap.For(80))
             {
                 letters = reader.Page(front.Handle, out view); if (letters >= 1000) break; long gone = Clock.Ms - t;
                 bool few = letters * view < 60 && view < 0.7, full = !few && letters < 300 && Hidden(front) > 3500; if (!few && !full || gone > (few ? 4000 : 1500)) break;       // few: several screens long and hardly a word on it. full: hardly a word, and much to be seen

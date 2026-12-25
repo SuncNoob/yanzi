@@ -50,6 +50,14 @@ namespace Yanzi
         static readonly Regex slip = new Regex(@"^(?:\d+\s*[.、)）]|[-*•✗×])\s*(?<a>[^：:]{4,60})\s*[：:]\s*(?<c>.{4,}?)(?:是错的?|错了|不对|有误|对不上|不相符|打架|矛盾|✗|×)[^，,；;]{0,8}$");       // it was to say only what is wrong, and wrote its whole checking down
         static string Bare(string s) { return Regex.Replace(s, @"[\s\W_]+", "").ToLowerInvariant(); }
 
+        static readonly Regex figure8 = new Regex(@"\d[\d,，]*(?:\.\d+)?"), aside8 = new Regex(@"（[^（）]*）|\([^()]*\)");
+        /// <summary>126480 and 126480.00, 48 万 and 48.2 万: the same words with the same numbers, only written with more places. That is no mistake, and nobody has to look it up.</summary>
+        internal static bool Same8(string was, string now)
+        {
+            string a = aside8.Replace(was, ""), b = aside8.Replace(now, ""); var p = figure8.Matches(a).Cast<Match>().Select(m => Regex.Replace(m.Value, "[,，]", "")).ToList(); var q = figure8.Matches(b).Cast<Match>().Select(m => Regex.Replace(m.Value, "[,，]", "")).ToList(); if (p.Count == 0 || p.Count != q.Count || Bare(figure8.Replace(a, "#")) != Bare(figure8.Replace(b, "#"))) return false;
+            for (int i = 0; i < p.Count; i++) { decimal x, y; var c = System.Globalization.CultureInfo.InvariantCulture; if (!decimal.TryParse(p[i], System.Globalization.NumberStyles.Number, c, out x) || !decimal.TryParse(q[i], System.Globalization.NumberStyles.Number, c, out y)) return false; int d = p[i].IndexOf('.') < 0 ? 0 : p[i].Length - p[i].IndexOf('.') - 1; if (x != y && !(q[i].IndexOf('.') >= 0 && d < 8 && Math.Round(y, d, MidpointRounding.AwayFromZero) == x)) return false; } return true;
+        }
+
         /// <summary>How much of a quotation really stands in the text: runs of its signs that are found there. 0 to 1.</summary>
         internal static double Found(string quote, string text)
         {
@@ -59,19 +67,24 @@ namespace Yanzi
         /// <summary>The mistakes it has found, each with what is right and where that stands. What cannot be shown is left out.</summary>
         internal static List<string> Read(string said, string papers, string answer, out string dropped)
         {
-            var o = new List<string>(); dropped = null; string p = Bare(papers), a = Bare(answer); foreach (var l in (said ?? "").Split('\n')) { var m = row.Match(l.Trim()); bool bare = false; if (!m.Success) { if (back.IsMatch(l)) continue; m = short1.Match(l.Trim()); if (!m.Success) { bare = true; m = loose.Match(l.Trim()); } if (!m.Success) continue; } string was = m.Groups["a"].Value, now = m.Groups["b"].Value, why = m.Groups["c"].Value; double x = Found(was, a), y = Found(why, p); bool left = Regex.IsMatch(was, "没有|漏|缺|少了|未提|没提|没说"); if (x < 0.6 && !left || Bare(was) == Bare(now)) { dropped = l.Trim() + "（回答里有 " + x.ToString("0.0") + "，资料里有 " + y.ToString("0.0") + "）"; continue; } o.Add(was + (bare ? " 这句不对：" : " 应该是：") + now + (why.Length == 0 ? "" : (y < 0.6 ? "（理由：" : "（资料里写着：") + why + "）")); if (o.Count == 3) break; }
+            var o = new List<string>(); dropped = null; string p = Bare(papers), a = Bare(answer); foreach (var l in (said ?? "").Split('\n')) { var m = row.Match(l.Trim()); bool bare = false; if (!m.Success) { if (back.IsMatch(l)) continue; m = short1.Match(l.Trim()); if (!m.Success) { bare = true; m = loose.Match(l.Trim()); } if (!m.Success) continue; } string was = m.Groups["a"].Value, now = m.Groups["b"].Value, why = m.Groups["c"].Value; double x = Found(was, a), y = Found(why, p); bool left = Regex.IsMatch(was, "没有|漏|缺|少了|未提|没提|没说"); if (x < 0.6 && !left || Bare(was) == Bare(now) || Same8(was, now)) { dropped = l.Trim() + "（回答里有 " + x.ToString("0.0") + "，资料里有 " + y.ToString("0.0") + "）"; continue; } o.Add(was + (bare ? " 这句不对：" : " 应该是：") + now + (why.Length == 0 ? "" : (y < 0.6 ? "（理由：" : "（资料里写着：") + why + "）")); if (o.Count == 3) break; }
             if (o.Count == 0) foreach (var l in (said ?? "").Split('\n')) { var m = slip.Match(l.Trim()); if (!m.Success || Regex.IsMatch(l, "没错|不算错|不是错|没有错|无误|等等|再看|再核|重新|勉强|可接受")) continue; string was = m.Groups["a"].Value; if (Found(Regex.Replace(was, @"\d+(?:\.\d+)?%?$", ""), a) < 0.6) continue; o.Add(l.Trim()); if (o.Count == 2) break; } return o;
         }
 
-        internal static string Asked(string papers, string answer, string files = "") { return papers.TrimEnd() + (files.Length > 0 ? "\n\n====== 他存下的文件里写的 ======\n" + files : "") + "\n\n====== 助手准备给他的回答 ======\n" + answer.Trim() + "\n====== 完 ======\n核对完了就写结果："; }
-        internal static string Look(Brain brain, object words, CancellationToken stop, out Reply reply, bool files = false) { reply = brain.Ask(brain.Deep, new[] { Brain.Turn("system", files ? Rules + Files : Rules), Brain.Turn("user", words is string ? words : words is object[] ? words : new[] { words }) }, 400, null, stop, true); return reply.Text; }
+        static readonly Regex wavers8 = new Regex(@"等等[，,。：:\s]|重新(?:算|数|加|核|看|仔细|逐|检查)|再(?:算|数|看|核对|核)一?遍|不对[，,。]|让我|我再"), quote8 = new Regex(@"「[^」]*(?:」|$)|“[^”]*(?:”|$)|《[^》]*(?:》|$)");
+        static int Wavering(string said) { var m = wavers8.Match(quote8.Replace(said, x => new string('#', x.Length))); return m.Success ? m.Index : -1; }
+        /// <summary>A line as far as it is sure of itself. Whoever begins to reckon again in the middle of a complaint is thinking aloud, and what came after that never was a mistake.</summary>
+        internal static string Kept(string line) { int at = Wavering(line); return at < 0 ? line : line.Substring(0, at).TrimEnd(' ', '？', '?', '，', ',', '。', '—', '-'); }
+
+        internal static string Asked(string papers, string answer, string files = "", string added = "") { return papers.TrimEnd() + (files.Length > 0 ? "\n\n====== 他存下的文件里写的 ======\n" + files : "") + (added.Length > 0 ? "\n\n" + added : "") + "\n\n====== 助手准备给他的回答 ======\n" + answer.Trim() + "\n====== 完 ======\n核对完了就写结果："; }
+        internal static string Look(Brain brain, object words, CancellationToken stop, out Reply reply, bool files = false, Action<string> line = null) { reply = Meter.Checking(() => brain.Ask(brain.Deep, new[] { Brain.Turn("system", files ? Rules + Files : Rules), Brain.Turn("user", words is string ? words : words is object[] ? words : new[] { words }) }, 400, line == null ? null : new Action<string>(l => line(Kept(l))), stop, true, 0, false, x => Wavering(x) >= 0)); return reply.Cut ? Kept(reply.Text) : reply.Text; }
 
         /// <summary>What the one who looked it up wrote, without his verdict: he may count otherwise than the one who complained, and then both go back.</summary>
         internal static string Seen(string how) { string s = string.Join(" ", (how ?? "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0 && !Regex.IsMatch(x, @"^\W*判"))); return s.Length == 0 ? "" : "。再查一遍的人写的是：" + (s.Length > 420 ? s.Substring(0, 420) + "…" : s); }
         /// <summary>Somebody who says that a thing is wrong is wrong himself about as often. So the one thing is looked up once more, by itself, and only what stands this counts.</summary>
         internal static bool Sure(Brain brain, string papers, string answer, string claim, object[] pictures, CancellationToken stop, out string said)
         {
-            string ask = papers.TrimEnd() + "\n\n====== 助手的回答 ======\n" + answer.Trim() + "\n====== 有人说这一处错了 ======\n" + claim + "\n====== 完 ======\n查："; object words = pictures == null || pictures.Length == 0 ? (object)ask : pictures.Concat(new[] { Brain.Words(ask) }).ToArray(); var r = brain.Ask(brain.Deep, new[] { Brain.Turn("system", Judge), Brain.Turn("user", words) }, 360, null, stop, true); said = (r.Text ?? "").Trim(); if (said.Length == 0 && r.Error != null) said = "没有问成：" + r.Error; string last = said.Split('\n').Select(x => x.Trim()).LastOrDefault(x => x.Length > 0) ?? ""; return Regex.IsMatch(last, @"^\W*(?:判定?\s*[：:]\s*)?真错");
+            string ask = papers.TrimEnd() + "\n\n====== 助手的回答 ======\n" + answer.Trim() + "\n====== 有人说这一处错了 ======\n" + claim + "\n====== 完 ======\n查："; object words = pictures == null || pictures.Length == 0 ? (object)ask : pictures.Concat(new[] { Brain.Words(ask) }).ToArray(); var r = Meter.Checking(() => brain.Ask(brain.Deep, new[] { Brain.Turn("system", Judge), Brain.Turn("user", words) }, 360, null, stop, true)); said = (r.Text ?? "").Trim(); if (said.Length == 0 && r.Error != null) said = "没有问成：" + r.Error; string last = said.Split('\n').Select(x => x.Trim()).LastOrDefault(x => x.Length > 0) ?? ""; return Regex.IsMatch(last, @"^\W*(?:判定?\s*[：:]\s*)?真错");
         }
     }
 }

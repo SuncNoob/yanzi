@@ -80,4 +80,14 @@ J 'something to keep apart that is not on the list' "clock({ 排: [{ 名: '甲',
 $book = @{ '甲' = "【工作表 订单】`n编号`t金额`nK1`t5`nK2`t6`n`n【工作表 客户】`n编号`t名称`nK1`t松风`n" }
 J 'the first sheet, the one that is named, all of them' "print(csv(甲).length, csv(甲, '客户')[0].名称, csv(甲, 2)[0].名称, Object.keys(sheets(甲)).join(), sheets('a,b\n1,2').表[0].b, csv('a,b\n1,2').length)" '^2 松风 松风 订单,客户 2 1$' $book
 J 'a sheet that is not there' "csv(甲, '库存')" 'MISS .*没有叫「库存」的工作表，有：订单、客户' $book
+# what is asked for by its name in quotes, by its path or by the name of its file is what is meant. What is not there is said, and is no empty table
+$shop = @{ '表' = "店,额`n河岸店,5`n松风店,7"; 'C:\账\城西店.csv' = "日期,额`n2026-12-01,31`n2026-12-02,29" }
+J 'a table by its name in quotes' "print(csv('{表}').length, csv('表')[1].店, csv(表)[0].额)" '^2 松风店 5$' $shop
+J 'a table by its path' "print(csv('C:\\账\\城西店.csv').length, csv('城西店.csv')[1].额, csv(read('C:/账/城西店.csv')).length)" '^2 29 2$' $shop
+J 'a file that was not read' "csv('C:\\账\\别的.csv')" 'MISS js：这里没有「C:\\账\\别的.csv」.*现在有的资料：表、' $shop
+J 'a line of its own is a text all the same' "print(csv('a,b').length, csv('a,b\n1,2')[0].b)" '^0 2$' $shop
+# what newer engines have and the one in Windows lacks
+J 'trimEnd, replaceAll, at, flat' "print('  a '.trimEnd().length, 'x-y-z'.replaceAll('-', '+'), [1,2,3].at(-1), 'abc'.at(-1), [[1,[2]],[3]].flat().length, [1,2].flatMap(function (x) { return [x, x]; }).length)" '^3 x\+y\+z 3 c 3 4$' @{}
+J 'groups, entries, last of a kind' "var g = Object.groupBy([5,12,7,30], function (x) { return x > 9 ? '大' : '小'; }); print(g.大.join('/'), Object.fromEntries([['a',1],['b',2]]).b, [5,12,7,30].findLast(function (x) { return x < 10; }), Array.from('a1b22'.matchAll(/\d+/g)).map(function (m) { return m[0]; }).join('/'))" '^12/30 2 7 1/22$' @{}
+J 'a loop over a list meets its own things only' "var n = 0; for (var i in [4,5]) n++; for (var k in 'ab') n++; print(n, [3,1,2].toSorted().join(''))" '^4 123$' @{}
 if ($script:bad) { "$($script:bad) WRONG" } else { 'js all well' }

@@ -1,0 +1,159 @@
+working	停一下	Rest [给王老师写一封请假邮件]
+working	停一下，我自己来	Rest [给王老师写一封请假邮件]
+working	等一下	Rest [给王老师写一封请假邮件]
+working	等等	Rest [给王老师写一封请假邮件]
+working	先别动	Rest [给王老师写一封请假邮件]
+working	我自己来	Rest [给王老师写一封请假邮件]
+working	我来吧	Rest [给王老师写一封请假邮件]
+working	让我来弄	Rest [给王老师写一封请假邮件]
+working	stop	Rest [给王老师写一封请假邮件]
+working	我来	Rest [给王老师写一封请假邮件]
+working	停！	Rest [给王老师写一封请假邮件]
+working	停一下，我来登录	Rest [给王老师写一封请假邮件] «我来登录»
+working	等我一下，我去开个门	Rest [给王老师写一封请假邮件] «我去开个门»
+working	我来填密码	Rest [给王老师写一封请假邮件] «我来填密码»
+working	我自己登录	Rest [给王老师写一封请假邮件] «我自己登录»
+working	等下载完再打开	Also [给王老师写一封请假邮件] «等下载完再打开»
+working	停在这一页	Also [给王老师写一封请假邮件] «停在这一页»
+working	停一下音乐	Also [给王老师写一封请假邮件] «停一下音乐»
+working	不要写得太长	Also [给王老师写一封请假邮件] «不要写得太长»
+working	算了，换成英文写	Also [给王老师写一封请假邮件] «算了，换成英文写»
+working	顺便把这个也处理了	Also [给王老师写一封请假邮件] «顺便把这个也处理了»
+working	语气再客气一点	Also [给王老师写一封请假邮件] «语气再客气一点»
+working	等一下，先别发，日期写成周五	Also [给王老师写一封请假邮件] «等一下，先别发，日期写成周五»
+working	抄送给李老师	Also [给王老师写一封请假邮件] «抄送给李老师»
+working	不对，是王老师不是黄老师	Also [给王老师写一封请假邮件] «不对，是王老师不是黄老师»
+working	慢点	Also [给王老师写一封请假邮件] «慢点»
+working	我自己写过一版在桌面，参考一下	Also [给王老师写一封请假邮件] «我自己写过一版在桌面，参考一下»
+working	我先说一下要求	Also [给王老师写一封请假邮件] «我先说一下要求»
+working	你看着办	Also [给王老师写一封请假邮件] «你看着办»
+working	不是这个	Also [给王老师写一封请假邮件] «不是这个»
+working	停一下，日期错了，改成周五	Also [给王老师写一封请假邮件] «停一下，日期错了，改成周五»
+working	把落款去掉	Also [给王老师写一封请假邮件] «把落款去掉»
+working	用第二个	Also [给王老师写一封请假邮件] «用第二个»
+working	再加一句谢谢	Also [给王老师写一封请假邮件] «再加一句谢谢»
+working	算了	Drop [给王老师写一封请假邮件]
+working	算了，不用了	Drop [给王老师写一封请假邮件]
+working	不用做了	Drop [给王老师写一封请假邮件]
+working	取消	Drop [给王老师写一封请假邮件]
+working	别弄了	Drop [给王老师写一封请假邮件]
+working	好了吗	Show [给王老师写一封请假邮件]
+working	做到哪了	Show [给王老师写一封请假邮件]
+working	继续	Show [给王老师写一封请假邮件]
+working	怎么样了	Show [给王老师写一封请假邮件]
+working	进度如何	Show [给王老师写一封请假邮件]
+working	好的	Nothing [给王老师写一封请假邮件]
+working	嗯	Nothing [给王老师写一封请假邮件]
+working	谢谢	Nothing [给王老师写一封请假邮件]
+working	知道了	Nothing [给王老师写一封请假邮件]
+working	先帮我做另一件事	Aside [给王老师写一封请假邮件]
+working	先放一放	Aside [给王老师写一封请假邮件]
+working	先帮我做另一件事：把桌面的图片压缩一下	Aside [给王老师写一封请假邮件] «把桌面的图片压缩一下»
+working	先不管这个，帮我查一下明天的天气	Aside [给王老师写一封请假邮件] «帮我查一下明天的天气»
+working	插一件急事，把 D:\a.docx 打印出来	Aside [给王老师写一封请假邮件] «把 D:\a.docx 打印出来»
+working	回到刚才的任务	Back [在网上找五个免费的图标素…] «回到刚才的任务»
+working2	回到刚才的任务	Back [发票 里的 PDF 按月…]
+working2	回到刚才那个发票的任务	Back [发票 里的 PDF 按月…]
+working2	回到图标素材的任务	Back [在网上找五个免费的图标素…] «回到图标素材的任务»
+one	继续	About [在网上找五个免费的图标素…] «继续»
+one	继续。	About [在网上找五个免费的图标素…] «继续。»
+one	好了，你接着做	About [在网上找五个免费的图标素…] «好了，你接着做»
+one	刚才那个换一种方式	About [在网上找五个免费的图标素…] «刚才那个换一种方式»
+one	刚才那个换一种方式做	About [在网上找五个免费的图标素…] «刚才那个换一种方式做»
+one	顺便把这个也处理了	About [在网上找五个免费的图标素…] «顺便把这个也处理了»
+one	回到刚才的任务	About [在网上找五个免费的图标素…] «回到刚才的任务»
+one	刚才找到的第三个资源不错，用那个	About [在网上找五个免费的图标素…] «刚才找到的第三个资源不错，用那个»
+one	换成英文	About [在网上找五个免费的图标素…] «换成英文»
+one	再找两个	About [在网上找五个免费的图标素…] «再找两个»
+one	第三个不错	About [在网上找五个免费的图标素…] «第三个不错»
+one	用第二个	About [在网上找五个免费的图标素…] «用第二个»
+one	把它存到桌面	About [在网上找五个免费的图标素…] «把它存到桌面»
+one	继续找，再来五个	About [在网上找五个免费的图标素…] «继续找，再来五个»
+one	这个不行，换一个	About [在网上找五个免费的图标素…] «这个不行，换一个»
+one	为什么是这个	About [在网上找五个免费的图标素…] «为什么是这个»
+one	上次那个报表再做一份	About [在网上找五个免费的图标素…] «上次那个报表再做一份»
+one	把找到的图标网站存成表格	About [在网上找五个免费的图标素…] «把找到的图标网站存成表格»
+one	写短一点	About [在网上找五个免费的图标素…] «写短一点»
+one	这个太长了	About [在网上找五个免费的图标素…] «这个太长了»
+one	行，就用第一个	About [在网上找五个免费的图标素…] «行，就用第一个»
+one	先帮我做另一件事	Aside
+one	停一下，我自己来	Rest
+one	谢谢	Nothing
+one	没事了	Nothing
+one	好了	Nothing
+one	好的	Nothing
+one	知道了，谢谢	Nothing
+one	打开记事本	New «打开记事本»
+one	帮我写一封邮件	New «帮我写一封邮件»
+one	明天天气怎么样	New «明天天气怎么样»
+one	现在几点	New «现在几点»
+one	1+1等于几	New «1+1等于几»
+one	打开 D:\报告.docx	New «打开 D:\报告.docx»
+one	今天星期几	New «今天星期几»
+one	声音大一点	New «声音大一点»
+one	把 D:\a.txt 改名成 b.txt	New «把 D:\a.txt 改名成 b.txt»
+one	那家店几点关门	New «那家店几点关门»
+one	再见的英文怎么说	New «再见的英文怎么说»
+one	把桌面上的文件整理一下	New «把桌面上的文件整理一下»
+one	放大一点	New «放大一点»
+old	刚才那个换一种方式	About [在网上找五个免费的图标素…] «刚才那个换一种方式»
+old	再找两个	About [在网上找五个免费的图标素…] «再找两个»
+old	第三个不错	About [在网上找五个免费的图标素…] «第三个不错»
+old	上次找的网站发我一下	About [在网上找五个免费的图标素…] «上次找的网站发我一下»
+old	打开记事本	New «打开记事本»
+old	那个文件夹打开	New «那个文件夹打开»
+two	回到刚才的任务	About [在网上找五个免费的图标素…] «回到刚才的任务»
+two	刚才找到的第三个资源不错，用那个	About [在网上找五个免费的图标素…] «刚才找到的第三个资源不错，用那个»
+two	刚才那个再按年份分一次	About [发票 里的 PDF 按月…] «刚才那个再按年份分一次»
+two	上一个任务继续	About [在网上找五个免费的图标素…] «上一个任务继续»
+two	继续	About [发票 里的 PDF 按月…] «继续»
+two	回到图标素材的任务	About [在网上找五个免费的图标素…] «回到图标素材的任务»
+two	把找到的图标网站存成表格	About [在网上找五个免费的图标素…] «把找到的图标网站存成表格»
+next	继续	About [总结 会议.docx] «写成邮件发给组里»
+next	好的	About [总结 会议.docx] «写成邮件发给组里»
+next	好	About [总结 会议.docx] «写成邮件发给组里»
+next	行	About [总结 会议.docx] «写成邮件发给组里»
+next	行，发吧	About [总结 会议.docx] «行，发吧»
+next	写短一点	About [总结 会议.docx] «写短一点»
+next	谢谢	Nothing
+left	继续	Resume [周报填进网页表单]
+left	继续。	Resume [周报填进网页表单]
+left	接着做	Resume [周报填进网页表单]
+left	好了，你接着做	Resume [周报填进网页表单]
+left	我登录好了，继续	Resume [周报填进网页表单]
+left	回到刚才的任务	Resume [周报填进网页表单]
+left	上一个任务继续	Resume [周报填进网页表单]
+left	继续，用我刚才登录的账号	Resume [周报填进网页表单] «用我刚才登录的账号»
+left	换个办法	About [周报填进网页表单] «换个办法»
+left	打开记事本	New «打开记事本»
+left	算了	Drop [周报填进网页表单]
+left	刚才的任务做到哪了	Show [周报填进网页表单]
+left2	继续	Resume [发票 里的 PDF 按月…]
+left2	回到刚才的任务	Resume [发票 里的 PDF 按月…]
+left2	回到图标素材的任务	About [在网上找五个免费的图标素…] «回到图标素材的任务»
+rest	继续	Resume [周报填进网页表单]
+rest	好了	Resume [周报填进网页表单]
+rest	好了，你接着做	Resume [周报填进网页表单]
+rest	弄好了	Resume [周报填进网页表单]
+rest	我弄好了，你继续	Resume [周报填进网页表单]
+rest	你来吧	Resume [周报填进网页表单]
+rest	给你了	Resume [周报填进网页表单]
+rest	我登录好了	Resume [周报填进网页表单]
+rest	登录了	Resume [周报填进网页表单]
+rest	好了，密码已经填了，你接着做	Resume [周报填进网页表单] «密码已经填了»
+rest	我把日期改成周五了，你继续	Resume [周报填进网页表单] «我把日期改成周五了»
+rest	打开计算器	New «打开计算器»
+rest	算了，不做了	Drop [周报填进网页表单]
+rest	先帮我查一下快递	New «先帮我查一下快递»
+rest	现在几点	New «现在几点»
+rest	做到哪了	Show [周报填进网页表单]
+fresh	继续	Show
+fresh	回到刚才的任务	Show
+fresh	好了	Nothing
+fresh	停一下	Rest
+fresh	打开记事本	New «打开记事本»
+fresh	刚才那个换一种方式	New «刚才那个换一种方式»
+fresh	继续写 D:\小说.docx	New «继续写 D:\小说.docx»
+near	那第四个呢	About [在网上找五个免费的图标素…] «那第四个呢»
+near	介绍一下它的授权	About [在网上找五个免费的图标素…] «介绍一下它的授权»
+near	谢谢	Nothing

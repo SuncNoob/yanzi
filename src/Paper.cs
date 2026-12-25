@@ -15,13 +15,35 @@ namespace Yanzi
     /// <summary>Something that was looked at for the goal: a file, a folder, a page, the answers of a search. The model gets it by its name.</summary>
     sealed class Stock
     {
-        public string Name = "", Title = "", Text = "", Path, Marked; public List<string> Sure = new List<string>(); public List<byte[]> Shown = new List<byte[]>(); public string From, Address; public List<KeyValuePair<string, string>> Swaps; public string Stamp, Same; public bool Whole;       // Stamp: what the file looked like when it was read. Same: the name under which the very same thing is there already. Whole: nothing of it was left out the last time it was shown. From, Swaps: a Word file, and what is to be changed in it. Sure: what the program has worked out about it, which is certain
+        string text = ""; volatile Task copying;
+        /// <summary>What it says. The words of a picture may still be on their way: whoever asks here waits for them.</summary>
+        public string Text { get { var c = copying; if (c != null) { long left = until == 0 ? 12000 : Math.Min(12000, until - Clock.Ms); try { if (left > 0) c.Wait((int)left); } catch (AggregateException) { } if (until == 0 || c.IsCompleted) copying = null; } return text; } set { text = value ?? ""; } }
+        [ThreadStatic] static long until;
+        /// <summary>Does something for which nobody waits for words any longer than until then.</summary>
+        public static T By<T>(long till, Func<T> work) { long had = until; until = till; try { return work(); } finally { until = had; } }
+        /// <summary>Waits a little for the words that are on their way. True when nothing is missing any more.</summary>
+        public bool Ready(int ms) { var c = copying; if (c == null) return true; try { return c.Wait(Math.Max(0, ms)); } catch (AggregateException) { return true; } }
+        /// <summary>What Windows read in it at first glance: quick, and not exact.</summary>
+        public string Rough = "";
+        public List<string> Guess = new List<string>();       // what the program has worked out from that
+        /// <summary>There are words in it that have not been copied out yet.</summary>
+        public bool Wordy { get { return Late && copying != null && text.Length == 0 && (Glance.Blind || Rough.Count(char.IsLetterOrDigit) >= 12); } }
+        /// <summary>The careful reading brought nothing that the first glance did not have.</summary>
+        public bool Agrees { get; private set; }
+        /// <summary>What is there of it now, without waiting.</summary>
+        public string Soon { get { return text; } }
+        public bool Late, Known;       // Late: its words come after it. Known: they have been handed on
+        /// <summary>Its words are being copied out while everything else goes on.</summary>
+        public void Copy(Func<string> work) { Late = true; copying = Task.Run(() => { string t = work(); if (string.IsNullOrEmpty(t)) { Agrees = true; return; } var facts = Facts(t); var more = new List<string>(Sure); more.AddRange(facts); Agrees = Rough.Length > 0 && Glance.Same("图里写着：\n" + Rough, t) && new HashSet<string>(facts.Select(Glance.Bare)).SetEquals(Guess.Select(Glance.Bare)); Sure = more; text = t; }); }
+        internal static List<string> Facts(string t) { var l = new List<string>(); if (t.Length < 60000) l.AddRange(Audit.Of(t, DateTime.Today)); l.AddRange(Dayof.Of(t, DateTime.Now)); return l; }
+        public string Name = "", Title = "", Path, Marked; public List<string> Sure = new List<string>(); public List<byte[]> Shown = new List<byte[]>(); public string From, Address; public List<KeyValuePair<string, string>> Swaps; public string Stamp, Same; public bool Whole;       // Stamp: what the file looked like when it was read. Same: the name under which the very same thing is there already. Whole: nothing of it was left out the last time it was shown. From, Swaps: a Word file, and what is to be changed in it. Sure: what the program has worked out about it, which is certain
         public bool New = true;
 
         /// <summary>The way it stands in front of the model. A long one keeps its beginning and its end.</summary>
-        public string Told(int most)
+        public string Told(int most, bool soon = false)
         {
-            string t = Text.Trim('\n'); if (Title.StartsWith("js ", StringComparison.Ordinal) && t.StartsWith("<svg", StringComparison.Ordinal)) t = "（一张画好的图，svg，" + t.Length + " 个字，不用看）"; if (t.Length > most) t = t.Substring(0, most * 3 / 4) + "\n……（中间省了 " + (t.Length - most) + " 个字，要看就 read {" + Name + "} 的 某部分）……\n" + t.Substring(t.Length - most / 4);
+            string t = (soon ? Soon : Text).Trim('\n'); if (Title.StartsWith("js ", StringComparison.Ordinal) && t.StartsWith("<svg", StringComparison.Ordinal)) t = "（一张画好的图，svg，" + t.Length + " 个字，不用看）"; if (t.Length > most) t = t.Substring(0, most * 3 / 4) + "\n……（中间省了 " + (t.Length - most) + " 个字，要看就 read {" + Name + "} 的 某部分）……\n" + t.Substring(t.Length - most / 4);
+            if (t.Length == 0 && Rough.Length > 0 && Wordy) t = "（下面是电脑一眼认出来的字，会认错、会丢小数点，只用来提醒图里有哪些内容；数和名字一律照图）\n" + Yanzi.Scene.Cut(Rough, Math.Min(most, 3000)) + (Guess.Count > 0 ? "\n照这些字算出来的（图上真这么写，就一定对）：\n- " + string.Join("\n- ", Guess) : "");
             return "【{" + Name + "}】" + Title + (t.Length > 0 ? "\n" + t : "") + (Shown.Count > 0 ? "\n（" + (Shown.Count > 1 ? Shown.Count + " 张图" : "图") + "附在后面）" : "") + (Sure.Count > 0 ? "\n程序核对过，这几条一定对：\n- " + string.Join("\n- ", Sure) : "");
         }
     }
@@ -41,14 +63,15 @@ namespace Yanzi
         static string Day(DateTime t) { return t.ToString(t.Year == DateTime.Now.Year ? "M月d日 HH:mm" : "yyyy年M月d日"); }
 
         /// <summary>One file. eyes: copies out the words of a picture, or null when nobody is there to look.</summary>
-        public static Stock Of(string path, Func<byte[], string> eyes)
+        public static Stock Of(string path, Func<byte[], string> eyes) { return Meter.In('b', () => Of7(path, eyes)); }
+        static Stock Of7(string path, Func<byte[], string> eyes)
         {
             path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('「', '」', '"', '“', '”').Trim()); if (Directory.Exists(path)) return Folder(path); var inner = Regex.Match(path, @"^(?<z>.+?\.zip)[\\/]+(?<e>.+)$", RegexOptions.IgnoreCase); if (inner.Success && File.Exists(inner.Groups["z"].Value)) return Within(inner.Groups["z"].Value, inner.Groups["e"].Value, eyes); if (!File.Exists(path)) throw new Miss(Absent(path));
             var info = new FileInfo(path); byte[] b; try { b = Bytes(path, 60000000); } catch (IOException) { string who = Stuff.Holder(path); throw new Miss("「" + info.Name + "」正被" + (who == null ? "别的程序" : "「" + who + "」") + "占着，现在读不了"); } catch (UnauthorizedAccessException) { throw new Miss("没有权限读「" + info.Name + "」"); }
             var s = new Stock { Path = path }; string kind = Stuff.Kind(b), should, end = System.IO.Path.GetExtension(path); bool known = ends.TryGetValue(end, out should); s.Title = path + "（" + Stuff.Called[kind] + "，" + (info.Length < 1024 ? info.Length + " 字节" : Stuff.Told(info.Length)) + "，" + Day(info.LastWriteTime) + " 改的）"; if (known && should != kind && !(should == "text" && kind == "other") && b.Length > 3) s.Sure.Add("名字是 " + end + "，其实是" + Stuff.Called[kind] + (truly9.ContainsKey(kind) ? "。里面没有坏，只是扩展名错了：rename " + path + " = " + System.IO.Path.GetFileNameWithoutExtension(path) + truly9[kind] + " 就能打开，样子一点不变，不用重做一份" : "")); if (info.Length == 0) { s.Sure.Add("是空文件，0 字节"); return s; } string came = Origin.From(path); if (came != null) s.Sure.Add(came);
             string how = null; switch (kind)
             {
-                case "pdf": { int pages = Pdf.Count(b); if (pages > 0) s.Title = s.Title.Replace("PDF，", "PDF，" + pages + " 页，"); } s.Text = Pdf.Text(b); if (s.Text == null) { s.Text = ""; s.Shown = Yanzi.Leaf.Shown(b, 4) ?? Pdf.Shown(b, 4); s.Sure.Add(s.Shown.Count > 0 ? "是扫描件，里面是图，没有文字" : "读不出文字：可能加了密，或者是少见的扫描格式"); } break;
+                case "pdf": { int pages = Pdf.Count(b); if (pages > 0) s.Title = s.Title.Replace("PDF，", "PDF，" + pages + " 页，"); } string said8 = Pdf.Text(b); if (said8 != null) s.Text = said8; else { s.Shown = Yanzi.Leaf.Shown(b, 4) ?? Pdf.Shown(b, 4); s.Sure.Add(s.Shown.Count > 0 ? "是扫描件，里面是图，没有文字" : "读不出文字：可能加了密，或者是少见的扫描格式"); } break;
                 case "excel": s.Text = Body.Leaves(path) ?? ""; try { s.Sure.AddRange(Cells.Of(b)); } catch (InvalidDataException) { s.Sure.Add("表格文件坏了，只读出了一部分"); } catch (System.Xml.XmlException) { s.Sure.Add("表格文件坏了，只读出了一部分"); } break;
                 case "word": s.Text = Body.Leaves(path) ?? ""; break;
                 case "slides": s.Text = Deck.Words(b) ?? ""; break;
@@ -61,7 +84,7 @@ namespace Yanzi
                 case "text": s.Text = Stuff.Decode(b, out how); if (how != null) s.Sure.Add("不是按 UTF-8 写的，是 " + how + "。直接用记事本或 Excel 打开会乱码，上面已经转成正常的字"); break;
                 default: s.Text = ""; break;
             }
-            if (s.Text.Length == 0 && s.Shown.Count > 0 && eyes != null) { var said = s.Shown.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(eyes).Where(x => x != null).ToList(); if (said.Count > 0) s.Text = "图里写着：\n" + string.Join("\n\n", said); } if (s.Text.Length > 0 && s.Text.Length < 60000 && kind != "zip" && kind != "sound" && kind != "film") s.Sure.AddRange(Audit.Of(s.Text, DateTime.Today)); return s;
+            if (s.Text.Length == 0 && s.Shown.Count > 0 && eyes != null) { var shown = s.Shown.ToList(); s.Rough = string.Join("\n\n", shown.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(j => Glance.Told(Glance.Rows(j))).Where(x => x.Length > 0)); if (s.Rough.Length > 0) s.Guess = Stock.Facts("图里写着：\n" + s.Rough); s.Copy(() => { var said = shown.AsParallel().AsOrdered().WithDegreeOfParallelism(4).Select(eyes).Where(x => x != null).ToList(); return said.Count > 0 ? "图里写着：\n" + string.Join("\n\n", said) : null; }); return s; } if (s.Text.Length > 0 && s.Text.Length < 60000 && kind != "zip" && kind != "sound" && kind != "film") s.Sure.AddRange(Audit.Of(s.Text, DateTime.Today)); return s;
         }
 
         /// <summary>What else lies in the folder of the files that were named, and one level below: an older one, the export it was made from. Null when there is nothing, or far too much.</summary>

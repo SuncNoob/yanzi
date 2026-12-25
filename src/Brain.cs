@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -16,7 +17,7 @@ namespace Yanzi
     {
         public string Text = "", Error;
         public int First, Total, In, Out;       // ms to the first word, ms to the last; tokens
-        public bool Live, Mused;       // Mused: it thought, and said nothing
+        public bool Live, Mused, Cut;       // Cut: it was stopped, because what came was no use any more. Mused: it thought, and said nothing
         public bool Full; public string Tail = "";       // Full: it ran into the limit of one answer while it was still writing. Tail: the line it was at
         public int Status, Wait;       // what the gateway answered instead, and for how long it asks to be left alone (ms)
     }
@@ -93,6 +94,11 @@ namespace Yanzi
         /// <summary>One look by the fast model: over a realtime line, which answers in about half a second, or the ordinary way when there is none.</summary>
         public Reply Quick(string rules, string words, string cue, byte[] jpeg, int most, Action<string> each, CancellationToken stop)
         {
+            long t = Clock.Ms; bool asked; Meter.Shown(Convert.ToBase64String(jpeg)); var r = Quick7(rules, words, cue, jpeg, most, each, stop, out asked); if (!asked) Meter.Asked(t, r.First, Clock.Ms, 1); return r;
+        }
+        Reply Quick7(string rules, string words, string cue, byte[] jpeg, int most, Action<string> each, CancellationToken stop, out bool asked)
+        {
+            asked = false;
             for (int i = 0; i < 2; i++)
             {
                 var l = Take(); if (l == null) break; using (l)       // a line that says nothing for four seconds is given up for the next one
@@ -102,7 +108,7 @@ namespace Yanzi
                     catch (InvalidOperationException) { }
                 }
             }
-            return Ask(Fast, new[] { Turn("system", rules), Turn("user", new object[] { Words(words), Picture(jpeg), Words("这是现在的屏幕。" + cue) }) }, most, each, stop);
+            asked = true; return Ask(Fast, new[] { Turn("system", rules), Turn("user", new object[] { Words(words), Picture(jpeg), Words("这是现在的屏幕。" + cue) }) }, most, each, stop);
         }
 
         /// <summary>Where something is in the picture, 0 to 1000 both ways. null when the model does not see it.</summary>
@@ -146,12 +152,16 @@ namespace Yanzi
         }
 
         /// <summary>spare: the picture only helps, the words alone will do for a model that cannot look. think: how many words it may think to itself first; 0 is none. whole: a line that was cut off by the limit is not handed on, it stays in Tail.</summary>
-        public Reply Ask(string model, object[] messages, int most, Action<string> line, CancellationToken stop, bool spare = false, int think = 0, bool whole = false)
+        public Reply Ask(string model, object[] messages, int most, Action<string> line, CancellationToken stop, bool spare = false, int think = 0, bool whole = false, Func<string, bool> enough = null)
+        {
+            long t = Clock.Ms; int shown = messages.OfType<Dictionary<string, object>>().Select(x => x["content"] as object[]).Where(x => x != null).Sum(x => x.OfType<Dictionary<string, object>>().Count(y => { if ((string)y["type"] != "image_url") return false; Meter.Shown((string)((Dictionary<string, object>)y["image_url"])["url"]); return true; })); var r = Ask7(model, messages, most, line, stop, spare, think, whole, enough); Meter.Asked(t, r.First, Clock.Ms, shown); return r;
+        }
+        Reply Ask7(string model, object[] messages, int most, Action<string> line, CancellationToken stop, bool spare, int think, bool whole, Func<string, bool> enough = null)
         {
             var how = How(model); bool shown = Pictured(messages); Reply first = null; int bent = 0, same = 0; for (int tries = 0; ;)
             {
-                if (shown && how.Blind) { if (spare) { messages = Unseen(messages); shown = false; } else if (model != Fast && !How(Fast).Blind) return Ask(Fast, messages, most, line, stop, false, 0, whole); }
-                bool began; var r = Raced7(model, messages, most, line, stop, how, out began, think, whole); if (r.Error == null) { if (r.First > 0) how.Usual = how.Usual == 0 ? r.First : how.Usual * 0.7 + r.First * 0.3; if (bent > 0) Keep(model, how); return r; }
+                if (shown && how.Blind) { if (spare) { messages = Unseen(messages); shown = false; } else if (model != Fast && !How(Fast).Blind) return Ask7(Fast, messages, most, line, stop, false, 0, whole, enough); }
+                bool began; var r = Raced7(model, messages, most, line, stop, how, out began, think, whole, enough); if (r.Error == null) { if (r.First > 0) how.Usual = how.Usual == 0 ? r.First : how.Usual * 0.7 + r.First * 0.3; if (bent > 0) Keep(model, how); return r; }
                 if (began || stop.IsCancellationRequested || r.Status == 401 || r.Status == 403 || r.Status == 404) return r;       // nothing had been written yet, so asking again repeats nothing
                 if (r.Mused && bent < 8) { how = how.Copy(); if (how.Extra == 0) how.Low = true; how.Extra = Math.Min(16000, Math.Max(3000, how.Extra * 3)); bent++; continue; }       // all the room went into thinking
                 if (r.Status == 400 || r.Status == 415 || r.Status == 422)
@@ -164,39 +174,71 @@ namespace Yanzi
         }
 
         /// <summary>
-        /// One question in a hundred never gets an answer, and waiting for it once cost 45 seconds. The first word usually comes within two seconds: when nothing has come after four, the same question is asked again beside the first one.
+        /// One question in a hundred never gets an answer, and waiting for it once cost 45 seconds. The first word usually comes within two seconds: when it takes more than twice as long as usual, the same question is asked again beside the first one.
         /// Whoever says the first word is listened to, the others are hung up on, so nothing is ever heard twice.
         /// </summary>
-        Reply Raced7(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, int think = 0, bool whole = false)
+        Reply Raced7(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, int think = 0, bool whole = false, Func<string, bool> enough = null)
         {
-            int won = 0, patience = (int)Math.Max(4000, how.Usual * 3); long t = Clock.Ms, spoke = 0; var cuts = new List<CancellationTokenSource>(); var runs = new List<Task<KeyValuePair<Reply, bool>>>();
+            var hearts = new List<Heart>(); int won = 0, patience = how.Usual == 0 ? 4000 : (int)Math.Min(12000, Math.Max(2600, how.Usual * 2.2)); long t = Clock.Ms, spoke = 0; var cuts = new List<CancellationTokenSource>(); var runs = new List<Task<KeyValuePair<Reply, bool>>>();
             Action start = () =>
             {
-                int me = runs.Count + 1; var cut = CancellationTokenSource.CreateLinkedTokenSource(stop); cuts.Add(cut);
-                runs.Add(Task.Factory.StartNew(() => { bool b; var one = Once(model, messages, most, line, cut.Token, how, out b, () => { if (Interlocked.CompareExchange(ref won, me, 0) != 0) return false; spoke = Clock.Ms; return true; }, think, whole); return new KeyValuePair<Reply, bool>(one, b); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+                int me = runs.Count + 1; var cut = CancellationTokenSource.CreateLinkedTokenSource(stop); cuts.Add(cut); var heart = new Heart { At = Clock.Ms }; hearts.Add(heart);
+                runs.Add(Task.Factory.StartNew(() => { bool b; var one = Once(model, messages, most, line, cut.Token, how, out b, () => { if (Interlocked.CompareExchange(ref won, me, 0) != 0) return false; spoke = Clock.Ms; return true; }, think, whole, heart, enough); return new KeyValuePair<Reply, bool>(one, b); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
             };
             start(); while (true)
             {
                 int w = Thread.VolatileRead(ref won); if (w != 0)
                 {
-                    for (int i = 0; i < cuts.Count; i++) if (i != w - 1) cuts[i].Cancel(); var first = runs[w - 1].Result; began = first.Key.Text.Length > 0; first.Key.First = (int)(spoke - t); first.Key.Total = (int)(Clock.Ms - t); return first.Key;
+                    for (int i = 0; i < cuts.Count; i++) if (i != w - 1) cuts[i].Cancel(); var other = Beside8(runs[w - 1], hearts[w - 1], token => { bool b; return Once(model, messages, most, null, token, how, out b, () => true, think, whole, null, enough); }, line, stop); if (other != null) { cuts[w - 1].Cancel(); began = true; other.First = (int)(spoke - t); other.Total = (int)(Clock.Ms - t); return other; } var first = runs[w - 1].Result; began = first.Key.Text.Length > 0; first.Key.First = (int)(spoke - t); first.Key.Total = (int)(Clock.Ms - t); return first.Key;
                 }
                 if (runs.TrueForAll(x => x.IsCompleted)) { if (Thread.VolatileRead(ref won) != 0) continue; var last = runs[runs.Count - 1].Result; began = last.Value; last.Key.Total = (int)(Clock.Ms - t); return last.Key; }
                 if (runs.Count < 3 && Clock.Ms - t > (long)patience * runs.Count && !stop.IsCancellationRequested) start(); Thread.Sleep(5);
             }
         }
 
-        Reply Once(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, Func<bool> mine, int think = 0, bool whole = false)
+        /// <summary>What has been handed on of an answer that is still being written, and when the last of it came.</summary>
+        sealed class Heart { public long At; public bool Off; public readonly StringBuilder Given = new StringBuilder(); }
+        public static int Stuck8;       // how often an answer has stopped in the middle, for the log
+
+        /// <summary>
+        /// One answer in two hundred stops in the middle and goes on seconds later, or never. After a second and a half of silence the same question is asked again beside it. Whichever is complete first is taken:
+        /// the new one only when it begins with exactly the lines that were handed on already, so that nothing is ever heard twice or changed afterwards. Null when the first one came to its end by itself.
+        /// </summary>
+        static Reply Beside8(Task<KeyValuePair<Reply, bool>> main, Heart heart, Func<CancellationToken, Reply> ask, Action<string> line, CancellationToken stop)
+        {
+            Task<Reply> other = null; CancellationTokenSource cut = null; int asked = 0; try
+            {
+                while (!stop.IsCancellationRequested && (!main.IsCompleted || other != null && main.Result.Key.Error != null))
+                {
+                    if (other == null && asked < 2 && !main.IsCompleted && Clock.Ms - Interlocked.Read(ref heart.At) > 1500 * (asked + 1)) { asked++; Interlocked.Increment(ref Stuck8); cut = CancellationTokenSource.CreateLinkedTokenSource(stop); var token = cut.Token; other = Task.Factory.StartNew(() => ask(token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default); }
+                    if (other != null && other.IsCompleted)
+                    {
+                        var got = other.Status == TaskStatus.RanToCompletion ? other.Result : null; other = null; if (got == null || got.Error != null || got.Full || got.Text.Trim().Length == 0) continue;
+                        lock (heart)
+                        {
+                            string given = heart.Given.ToString(), all = got.Text.EndsWith("\n", StringComparison.Ordinal) ? got.Text : got.Text + "\n"; if (main.IsCompleted && main.Result.Key.Error == null || !all.StartsWith(given, StringComparison.Ordinal)) continue;
+                            heart.Off = true; string rest = all.Substring(given.Length); if (line != null && rest.Length > 0) foreach (var l in rest.Substring(0, rest.Length - 1).Split('\n')) line(l); return got;
+                        }
+                    }
+                    Thread.Sleep(5);
+                }
+                return null;
+            }
+            finally { if (cut != null) cut.Cancel(); }
+        }
+
+        Reply Once(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, Func<bool> mine, int think = 0, bool whole = false, Heart heart = null, Func<string, bool> enough = null)
         {
             var r = new Reply(); began = false; long t = Clock.Ms; var all = new StringBuilder(); var open = new StringBuilder(); var plain = new StringBuilder(); var head = new StringBuilder(); int thought = 0; bool heard = false, mused = false; string ended = null;
             var body = new Dictionary<string, object> { { "model", model }, { "messages", messages }, { "stream", true }, { how.Old ? "max_tokens" : "max_completion_tokens", most + think + how.Extra } };
             if (how.Count) body["stream_options"] = new Dictionary<string, object> { { "include_usage", true } }; if (how.Cool) body["temperature"] = 0; if (how.Still) { body["enable_thinking"] = think > 0; if (think > 0 && how.Budget) body["thinking_budget"] = think; } if (how.Low && think == 0) body["reasoning_effort"] = "low"; if (how.Text && Omni(model)) body["modalities"] = new[] { "text" };
+            Func<string, bool> hand = l => { if (heart == null) { line(l); return true; } lock (heart) { if (heart.Off) return false; line(l); heart.Given.Append(l).Append('\n'); return true; } };
             Func<bool> life = () => { if (heard) return true; if (!mine()) return false; heard = true; r.First = (int)(Clock.Ms - t); return true; };       // thinking counts as a sign of life, so nobody else is asked meanwhile
             Func<string, bool> say = bit =>       // false when somebody else was faster
             {
                 if (thought == 0) { head.Append(bit); string h = head.ToString().TrimStart(); if (h.Length < 7 && "<think>".StartsWith(h, StringComparison.Ordinal)) return true; if (h.StartsWith("<think>", StringComparison.Ordinal)) { thought = 1; bit = h.Substring(7); head.Length = 0; } else { thought = 2; bit = head.ToString(); } }
                 if (thought == 1) { head.Append(bit); mused = true; if (!life()) return false; string h = head.ToString(); int end = h.IndexOf("</think>", StringComparison.Ordinal); if (end < 0) return true; thought = 2; bit = h.Substring(end + 8).TrimStart('\n', '\r', ' '); if (bit.Length == 0) return true; }       // what it thinks aloud in front of the answer is no part of it
-                if (!life()) return false; all.Append(bit); if (line == null) return true; foreach (char ch in bit) { if (ch != '\n') { open.Append(ch); continue; } line(open.ToString()); open.Length = 0; } return true;
+                if (!life()) return false; all.Append(bit); if (line == null) return true; foreach (char ch in bit) { if (ch != '\n') { open.Append(ch); continue; } if (!hand(open.ToString())) return false; open.Length = 0; } return true;
             };
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(stop))
             {
@@ -214,7 +256,7 @@ namespace Yanzi
                             string s;
                             while ((s = read.ReadLine()) != null)
                             {
-                                limit.CancelAfter(15000);       // it is talking. When it falls silent in the middle, that is the end of it
+                                limit.CancelAfter(15000); if (heart != null) Interlocked.Exchange(ref heart.At, Clock.Ms);       // it is talking. When it falls silent in the middle, that is the end of it
                                 if (!s.StartsWith("data:", StringComparison.Ordinal)) { if (s.Length > 0 && s[0] != ':' && !s.StartsWith("event:", StringComparison.Ordinal) && !s.StartsWith("id:", StringComparison.Ordinal) && !s.StartsWith("retry:", StringComparison.Ordinal)) plain.Append(s).Append('\n'); continue; } s = s.Substring(5).Trim(); if (s == "[DONE]") break; if (s.Length == 0) continue;
                                 var d = json.DeserializeObject(s) as Dictionary<string, object>; if (d == null) continue; object x;
                                 if (d.TryGetValue("error", out x) && x != null) { r.Error = json.Serialize(x); break; }
@@ -222,7 +264,7 @@ namespace Yanzi
                                 if (!d.TryGetValue("choices", out x)) continue; var c = x as object[]; if (c == null || c.Length == 0) continue;
                                 var one = (Dictionary<string, object>)c[0]; if (one.TryGetValue("finish_reason", out x) && x is string) ended = (string)x; if (!one.TryGetValue("delta", out x) || !(x is Dictionary<string, object>)) continue; var said = (Dictionary<string, object>)x;
                                 if (said.TryGetValue("reasoning_content", out x) && x is string && ((string)x).Length > 0 || said.TryGetValue("reasoning", out x) && x is string && ((string)x).Length > 0) { mused = true; if (!life()) { r.Error = "另一次先答了"; return r; } }
-                                if (!said.TryGetValue("content", out x)) continue; string bit = x as string; if (string.IsNullOrEmpty(bit)) continue; if (!say(bit)) { r.Error = "另一次先答了"; return r; }
+                                if (!said.TryGetValue("content", out x)) continue; string bit = x as string; if (string.IsNullOrEmpty(bit)) continue; if (!say(bit)) { r.Error = "另一次先答了"; return r; } if (enough != null && enough(all.ToString())) { r.Cut = true; break; }
                             }
                             if (all.Length == 0 && r.Error == null && plain.Length > 0)       // it did not stream: the whole answer came in one piece
                             {
@@ -232,7 +274,7 @@ namespace Yanzi
                             if (thought == 0 && head.Length > 0) { thought = 2; string left = head.ToString(); head.Length = 0; if (life()) { all.Append(left); open.Append(left); } }
                         }
                     }
-                    r.Full = r.Error == null && all.Length > 0 && (ended == "length" || ended == null && r.Out >= most); if (r.Full) r.Tail = open.ToString(); if (line != null && open.Length > 0 && !(whole && r.Full)) line(open.ToString()); if (r.Error == null && all.Length == 0 && (mused || ended == "length")) { r.Mused = true; r.Error = "只想了，没有回答"; }
+                    r.Full = r.Error == null && all.Length > 0 && (ended == "length" || ended == null && r.Out >= most); if (r.Full) r.Tail = open.ToString(); if (line != null && open.Length > 0 && !(whole && r.Full)) hand(open.ToString()); if (r.Error == null && all.Length == 0 && (mused || ended == "length")) { r.Mused = true; r.Error = "只想了，没有回答"; }
                 }
                 catch (AggregateException e) { if (!stop.IsCancellationRequested) r.Error = limit.IsCancellationRequested ? "没有按时回答" : Root(e); }
                 catch (IOException e) { if (!stop.IsCancellationRequested) r.Error = e.Message; }

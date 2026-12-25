@@ -16,6 +16,7 @@ namespace Yanzi
         public bool Break;          // what was written after this action no longer fits the screen
         public bool Made;           // held back because it looks made up
         public bool Skip;           // there was nothing to do, so it was no step
+        public bool Halted;         // they wanted the computer in the middle of it
         public string Note = "";
         public int Ms;
     }
@@ -125,6 +126,13 @@ namespace Yanzi
             foreach (var dir in (Environment.SystemDirectory + ";" + Environment.GetEnvironmentVariable("PATH")).Split(';').Where(x => x.Trim().Length > 0)) foreach (var e in ends)
                 try { string p = Path.Combine(dir.Trim().Trim('"'), name + e); if (File.Exists(p)) return p; } catch (ArgumentException) { }       // PATH may hold anything
             return null;
+        }
+
+        /// <summary>What `open` is told for exactly this name, and nothing that only resembles it. Null when no program is called so.</summary>
+        public string Exact(string name)
+        {
+            string file; name = name.Trim(); if (known.TryGetValue(name, out file) || known.TryGetValue(ending.Replace(name, ""), out file)) { if (!file.EndsWith(".exe", StringComparison.Ordinal) || !Regex.IsMatch(file, "^(?:excel|winword|powerpnt|chrome)")) return name; return Tool(Path.GetFileNameWithoutExtension(file)) != null ? name : null; }
+            if (!ready.WaitOne(1200)) return null; string plain = name.Replace(" ", ""); lock (menu) { var l = menu.Keys.Where(k => string.Equals(k.Replace(" ", ""), plain, StringComparison.OrdinalIgnoreCase)).ToList(); return l.Count == 1 ? l[0] : null; }
         }
 
         public string Find(string name)
@@ -247,7 +255,7 @@ namespace Yanzi
     {
         static readonly Regex cell = new Regex(@"^[「""]?([^「」""]+?)(?:[」""]?\s*[.．]|[」""]\s*的|\s的\s)\s*[「""]?([^.．「」""\\/]{1,20})[」""]?$");
         static readonly Regex numbered = new Regex(@"^e(\d+)$", RegexOptions.IgnoreCase), spot = new Regex(@"^[\(\[]?\s*(\d{1,4})(?:\.\d+)?\s*[,，\s]\s*(\d{1,4})(?:\.\d+)?\s*[\)\]]?$");
-        readonly Eye eye; readonly Reader reader; readonly Apps apps;
+        readonly Eye eye; readonly Reader reader; readonly Apps apps; public Apps Programs { get { return apps; } }
         public Frame Seen;              // what the model was looking at when it wrote the lines being carried out
         public Scene Scene = new Scene();
         public void Welcome(IntPtr window) { strangers.Remove(window); }      // the window the person was in when they asked
@@ -261,7 +269,9 @@ namespace Yanzi
         public Func<string, Point?> Spot = delegate { return null; };           // finds something in the picture itself, in screen pixels, for programs that do not say what is in them
         readonly IntPtr first = Native.GetForegroundWindow();                   // where the person was when this began
         readonly HashSet<IntPtr> strangers;                                     // windows that were open before this run
-        readonly HashSet<string> relics = new HashSet<string>();                // documents a program brought back by itself when it opened
+        readonly HashSet<string> kept5 = new HashSet<string>(); System.Threading.Tasks.Task<List<string>> bringing;       // documents a program brought back by itself when it opened, and the look at them that is still going on
+        HashSet<string> relics { get { var b = System.Threading.Interlocked.Exchange(ref bringing, null); if (b != null) try { foreach (var n in b.Result) kept5.Add(n); } catch (AggregateException e) { Trace.WriteLine("relics: " + e.InnerException.Message); } return kept5; } }
+        static readonly HashSet<string> forgetful = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "mspaint", "msinfo32", "charmap", "Taskmgr", "mmc", "control", "regedit", "SystemSettings", "CalculatorApp", "calc", "ApplicationFrameHost", "cleanmgr", "resmon", "perfmon", "dxdiag", "winver", "osk", "Magnify", "SnippingTool", "mstsc", "rundll32", "eventvwr" };       // programs that never bring a document back
         static readonly HashSet<string> browsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "msedge", "chrome", "brave", "firefox" };
 
         public Body(Eye e, Reader r, Apps a) { eye = e; reader = r; apps = a; strangers = new HashSet<IntPtr>(Windows.All().Where(w => !Windows.Shell(w) && !Windows.Bar(w)).Select(w => w.Handle)); r.Mine = w => { try { Ours(w); return true; } catch (Miss) { return false; } }; r.Moved = () => e.MovedAt; }
@@ -289,18 +299,22 @@ namespace Yanzi
 
         void Unchanged(Win w)
         {
-            string old = relics.FirstOrDefault(r => Shows(w.Title, r)); if (old != null) throw new Miss("「" + old + "」是程序自己带回来的旧文件，不能改；要写新内容，先按 ctrl+n 新建");
+            if (Newly(w)) return; string old = relics.FirstOrDefault(r => Shows(w.Title, r)); if (old != null) throw new Miss("「" + old + "」是程序自己带回来的旧文件，不能改；要写新内容，先按 ctrl+n 新建");
         }
+
+        /// <summary>The page in front is the empty file that was made for this answer a moment ago. No old one goes by that name.</summary>
+        bool Newly(Win w) { return blank != null && w.App.Equals("notepad", StringComparison.OrdinalIgnoreCase) && Shows(w.Title, Path.GetFileName(blank)) && Size(blank) == 0 && !Twins5().Any(); }
+        static List<string> Brought(IEnumerable<string> names, string mine) { return names.Where(n => Regex.IsMatch(n, @"\.\w{1,5}$") && !Regex.IsMatch(n, @"\.(exe|com|bat|cmd|msc)$", RegexOptions.IgnoreCase) && !string.Equals(n, mine, StringComparison.OrdinalIgnoreCase)).Distinct().ToList(); }
 
         static string Document(string tab) { tab = tab.Trim().TrimEnd('。', '.'); int cut = tab.LastIndexOf(". ", StringComparison.Ordinal); return (cut > 0 ? tab.Substring(0, cut) : tab).Trim(); }
 
         void Remember(string opened, Outcome o)
         {
-            var front = Windows.Describe(Native.GetForegroundWindow()); if (browsers.Contains(front.App) || Windows.Shell(front) || front.App == "explorer") return; string mine = ""; 
+            var front = Windows.Describe(Native.GetForegroundWindow()); if (browsers.Contains(front.App) || Windows.Shell(front) || front.App == "explorer" || forgetful.Contains(front.App)) return; string mine = "";
             try { mine = Path.GetFileName(opened); } catch (ArgumentException) { mine = opened; }
             string asked1 = Regex.Match(opened, @"[A-Za-z]:\\[^*?""<>|]*$").Value.Trim(); if (asked1.Length > 3 && relics.Contains(mine) && Shows(front.Title, mine) && !front.Title.StartsWith("*", StringComparison.Ordinal) && (!string.Equals(asked1, blank, StringComparison.OrdinalIgnoreCase) || Page5().Trim().Length == 0)) relics.Remove(mine);       // it had come back by itself, and now it was asked for. A page that should be empty and is not stays an old one
-            var names = reader.Read(1200).Items.Where(i => i.Kind == "标签页").Select(i => Document(i.Name)).Concat(new[] { front.Title.Split(new[] { " - " }, StringSplitOptions.None)[0].TrimStart('*') });
-            var kept = names.Where(n => Regex.IsMatch(n, @"\.\w{1,5}$") && !Regex.IsMatch(n, @"\.(exe|com|bat|cmd|msc)$", RegexOptions.IgnoreCase) && !string.Equals(n, mine, StringComparison.OrdinalIgnoreCase)).Distinct().ToList(); foreach (var n in kept) relics.Add(n);
+            if (Newly(front) && Dry.Page == null) { var before5 = relics; bringing = System.Threading.Tasks.Task.Run(() => Brought(reader.Read(1200).Items.Where(i => i.Kind == "标签页").Select(i => Document(i.Name)).ToList(), mine)); return; }       // nothing has to wait for this
+            var kept = Brought(reader.Read(1200).Items.Where(i => i.Kind == "标签页").Select(i => Document(i.Name)).Concat(new[] { front.Title.Split(new[] { " - " }, StringSplitOptions.None)[0].TrimStart('*') }), mine); foreach (var n in kept) relics.Add(n);
             if (!kept.Any(n => Shows(front.Title, n))) return;       // what we opened is in front; the old ones only sit in other tabs
             if (string.Equals(front.App, "notepad", StringComparison.OrdinalIgnoreCase) && Apps.Exe(opened) == "notepad")      // whoever opens Notepad wants an empty page
             {
@@ -312,7 +326,7 @@ namespace Yanzi
         /// <summary>A page of its own in Notepad, for new words that must not go into an old file.</summary>
         bool Anew(Win front)
         {
-            Hand.PlainLetters(); Hand.Press("ctrl+n"); for (long t = Clock.Ms; Clock.Ms - t < 1500; Thread.Sleep(30)) { var now = Windows.Describe(Native.GetForegroundWindow()); if (now.Title != front.Title && !relics.Any(r => Shows(now.Title, r))) { eye.Settle(eye.Latest, 150, 80, 600); return true; } } return false;
+            Hand.PlainLetters(); Hand.Press("ctrl+n"); for (long t = Clock.Ms; Clock.Ms - t < 1500; Nap.Till(30)) { var now = Windows.Describe(Native.GetForegroundWindow()); if (now.Title != front.Title && !relics.Any(r => Shows(now.Title, r))) { eye.Settle(eye.Latest, 150, 80, 600); return true; } } return false;
         }
 
         IntPtr used, ours9, vain9; string vainAs9, barred9;       // ours9: the last window of this task that was in front. vain9: where something was waited for and did not come
@@ -321,9 +335,9 @@ namespace Yanzi
         /// <summary>When a notice has taken the keyboard, the window that was in use gets it back. The notice stays where it is.</summary>
         public void Back()
         {
-            for (long t0 = Clock.Ms; Person.Held && Clock.Ms - t0 < 60000; ) Thread.Sleep(40);       // they are writing on our card: no window comes up now
+            if (Person.Held) Person.Lets();       // they are writing on our card: no window comes up now
             var w = Windows.Describe(Native.GetForegroundWindow()); if (Web(w)) Decline();
-            for (long t = Clock.Ms; (w.Handle == IntPtr.Zero || w.App == "yanzi" || !Native.IsWindowVisible(w.Handle)) && Clock.Ms - t < 150; w = Windows.Describe(Native.GetForegroundWindow())) Thread.Sleep(15);       // between two windows nothing is in front for a moment. When it stays that way, the uppermost window of this task gets the keyboard
+            for (long t = Clock.Ms; (w.Handle == IntPtr.Zero || w.App == "yanzi" || !Native.IsWindowVisible(w.Handle)) && Clock.Ms - t < 150; w = Windows.Describe(Native.GetForegroundWindow())) Nap.Till(15);       // between two windows nothing is in front for a moment. When it stays that way, the uppermost window of this task gets the keyboard
             IntPtr root9 = Root9(w.Handle); if (root9 != w.Handle && root9 != ours9 && strangers.Contains(root9) && ours9 != IntPtr.Zero && Windows.Shown(ours9) && !Spoken(Windows.Describe(root9))) { Windows.Raise(ours9); return; }       /* a question of a window that has nothing to do with this */ if (!strangers.Contains(root9) && !w.Popup && !Windows.Bar(w) && !Windows.Shell(w) && w.App != "yanzi" && w.Handle != IntPtr.Zero) ours9 = root9;
             if (!Windows.Notice(w) && w.Handle != IntPtr.Zero && w.App != "yanzi" && Native.IsWindowVisible(w.Handle)) { if (w.Handle != IntPtr.Zero && !Windows.Bar(w) && !Windows.Shell(w)) used = w.Handle; return; }
             IntPtr to = used != IntPtr.Zero && Windows.Shown(used) ? used : Windows.All().Where(x => !x.Popup && x.Title.Length > 0 && x.App != "yanzi" && x.App != "ShellExperienceHost" && !Windows.Bar(x) && !Windows.Shell(x) && (!strangers.Contains(x.Handle) || Spoken(x))).Select(x => x.Handle).FirstOrDefault(); if (to != IntPtr.Zero) Windows.Raise(to);
@@ -336,12 +350,13 @@ namespace Yanzi
             if (!few4.IsMatch(Goal)) return text; return level4.Replace(text, m => { string v; try { v = sheets.Fill(m.Value); } catch (Miss) { return m.Value; } var l = v.Split('⏎').Select(x => x.Trim()).Where(x => x.Length > 0).ToList(); return l.Count < 2 || l.Count > 6 || l.Any(x => x.Length > 60) ? m.Value : string.Join("、", l); });
         }
 
+        const string silent9 = " note calc data compose glean look ask done read get wait ";       // steps after which the window in front looks as it did before
         public Outcome Do(Act a)
         {
-            a = Plainer(Meaning(a)); a.Target = Disk.Theirs9(a.Target); a.To = Disk.Theirs9(a.To); if (a.Verb == "save") a.Text = Disk.Theirs9(a.Text); Stage8(a); a.Text = sheets.Real6(a.Text); a.Target = sheets.Real6(a.Target); a.To = sheets.Real6(a.To); Byrow5(a); string mine = turns != null && !shown && a.Verb != "each" && a.Verb != "next" ? Common(a) : null; Back(); long t = Clock.Ms; var before = eye.Now(); var was = Windows.Describe(Native.GetForegroundWindow()); Outcome o; string own = a.Text, hope = a.Expect == null ? "" : Key(a.Expect);
+            a = Plainer(Meaning(a)); a.Target = Disk.Theirs9(a.Target); a.To = Disk.Theirs9(a.To); if (a.Verb == "save") a.Text = Disk.Theirs9(a.Text); Stage8(a); a.Text = sheets.Real6(a.Text); a.Target = sheets.Real6(a.Target); a.To = sheets.Real6(a.To); Byrow5(a); string mine = turns != null && !shown && a.Verb != "each" && a.Verb != "next" ? Common(a) : null; Back(); long t = Clock.Ms; var before = eye.Before(); var was = Windows.Describe(Native.GetForegroundWindow()); Outcome o; string own = a.Text, hope = a.Expect == null ? "" : Key(a.Expect);
             // A window that said so before proves nothing about this action.
             var stale = new HashSet<IntPtr>(hope.Length == 0 ? new IntPtr[0] : Windows.All().Where(w => Key(w.Title).Contains(hope)).Select(w => w.Handle).ToArray());
-            twin9 = null; if (stored9 > 0 && a.Verb != "click" && a.Verb != "key" && a.Verb != "wait" && a.Verb != "look") stored9 = 0; try { if (!Free && (a.Verb == "type" || a.Verb == "fill")) { string past9 = sheets.Passed9(own); if (past9 != null) throw new Miss(past9); } Rigid(a); if (a.Verb == "type" || a.Verb == "fill" || a.Verb == "save") { a.Text = Today9(Suffix9(a.Text)); a.Target = Suffix9(a.Target); } if (a.Verb == "type" || a.Verb == "fill" || a.Verb == "note" || a.Verb == "save" || a.Verb == "rename" || a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip") { if (a.Verb == "rename") a.Text = Disk.Hide(a.Text); if (unread != null && sheets.Got.Count == 0 && Regex.IsMatch(a.Text, @"\{\s*(结果|result)\s*\}", RegexOptions.IgnoreCase)) Answer(); if (a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip") { a.Text = sheets.Files(a.Text); a.Target = sheets.Files(a.Target); } if (a.Verb == "type" && !Free) a.Text = Level4(a.Text); string raw = a.Text; a.Text = sheets.Whole(sheets.Fill(a.Verb == "type" ? sheets.Rowed1(Numbered(sheets.Nth4(a.Text)), Tabular1()) : a.Verb == "rename" ? Spread8(Numbered(a.Text)) : Numbered(a.Text))); if (a.Verb == "rename") a.Text = Dashed8(a.Text); if (a.Verb == "type" && !Free) a.Text = Aired8(raw, a.Text); if (a.Verb == "type" && !Free && whole1.IsMatch(raw.Trim().Trim('⏎')) && Tabular1() && (Fresh1() || Topped5(Page5(), blank))) { string how1; a.Text = Laid1(raw, a.Text, blank, out how1); if (how1 != null) formed = how1; } own = a.Text == raw ? raw : sheets.Whole(raw) != raw ? "" : Regex.Replace(raw, @"\{[^{}]*\}", " "); string picks = a.Verb == "type" && !Free ? Picked1(raw) : null; if (picks != null) { a.Text = picks; own = ""; } if (a.Verb == "type" && !Free && a.Text.IndexOf('⏎') >= 0 && Tabular1()) { a.Text = Holes9(Places6(sheets.Unsigned5(a.Text, Heading1(blank)), Heading1(blank)), Heading1(blank)); if (keyed != "ctrl+a") a.Text = Once5(Page5(), a.Text); } if (a.Verb == "type" && raw.Contains("}%")) a.Text = a.Text.Replace("%%", "%"); foreach (var v in sheets.Said) if (a.Text.Contains(v) && !raw.Contains(v)) own += "⏎" + v; a.Target = sheets.Fill(Numbered(a.Target)); if (a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip") a.To = Dashed8(sheets.Fill(a.To)); if (a.Verb != "type" && a.Verb != "fill" && a.Verb != "note") Unmeant8(a.Verb == "rename" ? a.Text : a.Verb == "save" ? a.Target : a.To); if (a.Verb == "type" && !Free && !Seeking(a)) a.Text = Formed(raw, a.Text); if (a.Verb == "type" && a.Text.Length > 0) { a.Text = Apart1(Below(a.Text), keyed); if (Tabular1()) a.Text = sheets.Quoted(a.Text); } } leads = (a.Verb == "type" || a.Verb == "fill") && !Free && Seeking(a); if (!leads && !Free && a.Verb == "type") { ByHand(own); if (!Repeating && a.Text.IndexOf('⏎') > 0) { Ruled(a.Text, "写"); Across(a.Text, Key(Regex.Replace(own, @"[⏎,，\t]", "")).Length > 0, "写"); } } if (!leads && (a.Verb == "type" || a.Verb == "fill" || a.Verb == "calc")) Vet(a.Verb == "calc" ? a.Text : own, a.Verb == "calc"); o = Carry(a, before); if (a.Verb == "get" && o.Ok) Likely1(a, o, before); }
+            twin9 = null; if (stored9 > 0 && a.Verb != "click" && a.Verb != "key" && a.Verb != "wait" && a.Verb != "look") stored9 = 0; try { if (!Free && (a.Verb == "type" || a.Verb == "fill")) { string past9 = sheets.Passed9(own); if (past9 != null) throw new Miss(past9); } Rigid(a); if (a.Verb == "type" || a.Verb == "fill" || a.Verb == "save") { a.Text = Today9(Suffix9(a.Text)); a.Target = Suffix9(a.Target); } if (a.Verb == "type" || a.Verb == "fill" || a.Verb == "note" || a.Verb == "save" || a.Verb == "rename" || a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip" || a.Verb == "mkdir") { if (a.Verb == "rename") a.Text = Disk.Hide(a.Text); if (unread != null && sheets.Got.Count == 0 && Regex.IsMatch(a.Text, @"\{\s*(结果|result)\s*\}", RegexOptions.IgnoreCase)) Answer(); if (a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip" || a.Verb == "mkdir") { a.Text = sheets.Files(a.Text); a.Target = sheets.Files(a.Target); } if (a.Verb == "type" && !Free) a.Text = Level4(a.Text); string raw = a.Text; a.Text = sheets.Whole(sheets.Fill(a.Verb == "type" ? sheets.Rowed1(Numbered(sheets.Nth4(a.Text)), Tabular1()) : a.Verb == "rename" ? Spread8(Numbered(a.Text)) : Numbered(a.Text))); if (a.Verb == "rename") a.Text = Dashed8(a.Text); if (a.Verb == "type" && !Free) a.Text = Aired8(raw, a.Text); if (a.Verb == "type" && !Free && whole1.IsMatch(raw.Trim().Trim('⏎')) && Tabular1() && (Fresh1() || Topped5(Page5(), blank))) { string how1; a.Text = Laid1(raw, a.Text, blank, out how1); if (how1 != null) formed = how1; } own = a.Text == raw ? raw : sheets.Whole(raw) != raw ? "" : Regex.Replace(raw, @"\{[^{}]*\}", " "); string picks = a.Verb == "type" && !Free ? Picked1(raw) : null; if (picks != null) { a.Text = picks; own = ""; } if (a.Verb == "type" && !Free && a.Text.IndexOf('⏎') >= 0 && Tabular1()) { a.Text = Holes9(Places6(sheets.Unsigned5(a.Text, Heading1(blank)), Heading1(blank)), Heading1(blank)); if (keyed != "ctrl+a") a.Text = Once5(Page5(), a.Text); } if (a.Verb == "type" && raw.Contains("}%")) a.Text = a.Text.Replace("%%", "%"); foreach (var v in sheets.Said) if (a.Text.Contains(v) && !raw.Contains(v)) own += "⏎" + v; a.Target = sheets.Fill(Numbered(a.Target)); if (a.Verb == "move" || a.Verb == "copy" || a.Verb == "shortcut" || a.Verb == "zip" || a.Verb == "unzip" || a.Verb == "mkdir") a.To = Dashed8(sheets.Fill(a.To)); if (a.Verb != "type" && a.Verb != "fill" && a.Verb != "note") Unmeant8(a.Verb == "rename" ? a.Text : a.Verb == "save" ? a.Target : a.To); if (a.Verb == "type" && !Free && !Seeking(a)) a.Text = Formed(raw, a.Text); if (a.Verb == "type" && a.Text.Length > 0) { a.Text = Apart1(Below(a.Text), keyed); if (Tabular1()) a.Text = sheets.Quoted(a.Text); } } leads = (a.Verb == "type" || a.Verb == "fill") && !Free && Seeking(a); if (!leads && !Free && a.Verb == "type") { ByHand(own); if (!Repeating && a.Text.IndexOf('⏎') > 0) { Ruled(a.Text, "写"); Across(a.Text, Key(Regex.Replace(own, @"[⏎,，\t]", "")).Length > 0, "写"); } } if (!leads && (a.Verb == "type" || a.Verb == "fill" || a.Verb == "calc")) Vet(a.Verb == "calc" ? a.Text : own, a.Verb == "calc"); o = Carry(a, before); if (early8 > 0) o = Kept8(a, o); if (a.Verb == "get" && o.Ok) Likely1(a, o, before); }
             catch (Miss m) { o = new Outcome { Ok = false, Break = true, Note = m.Message, Made = m.Made }; }
             if (o.Ok && a.Verb == "read") Reseen4(); if (o.Ok && a.Verb == "fill") Held9(a, o); if (twin9 != null && o.Ok) { string call9 = "这里叫「" + twin9 + "」"; Add(o, call9); if (a.Verb == "get") Notes.Add("「" + a.Target + "」：" + call9); } Count1(a, o); if (o.Ok && !leads && (a.Verb == "type" || a.Verb == "fill")) { Proven(a.Text, own); Vouch(own); } if (o.Ok && formed != null) Add(o, formed); formed = null;
             if (o.Ok && a.Verb != "note" && a.Verb != "calc" && a.Verb != "data" && a.Verb != "compose" && a.Verb != "glean")
@@ -350,7 +365,7 @@ namespace Yanzi
                 var now = Windows.Describe(Native.GetForegroundWindow());
                 if ((now.Handle != was.Handle || now.Title != was.Title) && Web(now)) came = Clock.Ms; if (now.Handle != was.Handle || now.Title != was.Title) Add(o, "现在前台是" + now.App + "「" + Yanzi.Scene.Cut(now.Title, 50) + "」");
             }
-            if (mine != null && turns != null && o.Ok && !o.Skip && a.Verb != "look" && a.Verb != "ask" && a.Verb != "done" && !o.Note.Contains("画面没有变化")) lesson.Add(mine); o.Ms = (int)(Clock.Ms - t);
+            if (mine != null && turns != null && o.Ok && !o.Skip && a.Verb != "look" && a.Verb != "ask" && a.Verb != "done" && !o.Note.Contains("画面没有变化")) lesson.Add(mine); if (o.Ok && !o.Break && silent9.IndexOf(" " + a.Verb + " ", StringComparison.Ordinal) < 0) reader.Ahead(true); o.Ms = (int)(Clock.Ms - t);
             return o;
         }
 
@@ -406,7 +421,7 @@ namespace Yanzi
             string sample, bare = text.Trim(); if (bare.Length == 0 || bare.Length > 80 || Regex.IsMatch(bare, @"[\r\n⏎]")) return text; var shape = Shape(Goal, out sample); if (shape == null) return text;
             var hits = shape.Matches(Bald(bare)).Cast<Match>().Select(m => m.Value).Distinct().ToList(); if (hits.Count == 0 && !quiet && shown.Count == 1 && Short8(Bald(bare), shown[0]) && warned.Add("part " + Key(bare))) throw new Miss("目标要" + sample + "，「" + bare + "」少了一段，先没有写。再看准一眼：是不是取错了一项；真的就是这样，原样再写一遍");
             if (hits.Count != 1 || hits[0] == Bald(bare) || sample == "只写数字" && bare.IndexOf(',') > 0 && !Regex.IsMatch(bare, @"^[\d,.]+$") && Tabular1() || bare.IndexOf(',') > 0 && Regex.IsMatch(Goal, @"\.csv\b|第一行是\s*[^\s,，]{1,20}[,，]", RegexOptions.IgnoreCase) && Sheets.Count1(bare) > 1) return text;       /* 英镑只写数字 speaks of one column, not of the whole row */
-            var said1 = Regex.Match(bare, @"^([^：:]{1,30})[：:]\s*(\S.*)$"); if (said1.Success && said1.Groups[2].Value.Trim().Trim('"') == hits[0] && Regex.IsMatch(Goal, @"[：:]\s*(?:值|数值|内容|结果|答案)|每行|共\s*[一二两三四五六七八九十\d]+\s*行|[二两三四五六七八九十]行|分行")) return text;       /* 项目：值 on every line is what the goal wants */
+            var said1 = Regex.Match(bare, @"^([^：:]{1,30})[：:]\s*(\S.*)$"); if (said1.Success && said1.Groups[2].Value.Trim().Trim('"') == hits[0] && Regex.IsMatch(Goal, @"[：:]\s*(?:值|数值|内容|结果|答案)|每行|共\s*[一二两三四五六七八九十\d]+\s*行|[二两三四五六七八九十]行|分行|一行一|一项一行|逐行|逐项|各占?一行|各写?一行|每一?项|列(?:成|个|一[张份个])[^，。]{0,6}(?:表|清单)")) return text;       /* 项目：值 on every line is what the goal wants */
             if (Regex.IsMatch(raw.Trim(), @"^\{[^{}]+\}$")) { note = "目标要" + sample + "，所以只写了「" + hits[0] + "」"; return hits[0]; }
             if (quiet || !warned.Add("form " + Key(bare))) return text; throw new Miss("目标要" + sample + "，「" + bare + "」里多了别的字，先没有写。如果这就是那一项，只写 " + hits[0] + "；本来就要这么写，原样再写一遍");
         }
@@ -431,7 +446,14 @@ namespace Yanzi
         static readonly Regex adds = new Regex(@"(?:加|添|补|追加|写)(?:[^。，；,;「」]{0,10}?|[^。，；,;「」]{0,14}[A-Za-z]:\\[^。，；,;「」]{1,160}?)(?:一|1|新)?行(?!数)|另起一行|换一?行|新的?一行");
 
         /// <summary>A file that was there before and that these steps have not made themselves.</summary>
-        public bool Covers(string path) { path = Environment.ExpandEnvironmentVariables(path.Trim()); return Regex.IsMatch(path, @"^[a-zA-Z]:\\") && path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(path) && !made.Contains(path); }
+        public bool Covers(string path) { path = Environment.ExpandEnvironmentVariables(path.Trim()); return Regex.IsMatch(path, @"^[a-zA-Z]:\\") && path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && File.Exists(path) && !made.Contains(path) && !Ours8(path) && !Itself8(path, Windows.Describe(Native.GetForegroundWindow())); }
+
+        /// <summary>Whether this very file stands open in front, so that saving it needs no other window and no question.</summary>
+        bool Itself8(string path, Win front) { return !Dialog(front) && File.Exists(path) && front.Title.IndexOf(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) >= 0 && files.Keys.Concat(made).Where(f => string.Equals(Path.GetFileName(f), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty("").All(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase)); }       // two files in two folders can have the same name
+        /// <summary>The same, for a plan that is about to write this file anew.</summary>
+        public bool Front8(string path) { path = Environment.ExpandEnvironmentVariables((path ?? "").Trim(' ', '「', '」', '"')); var front = Windows.Describe(Native.GetForegroundWindow()); return path.IndexOfAny(Path.GetInvalidPathChars()) < 0 && string.Equals(front.App, "notepad", StringComparison.OrdinalIgnoreCase) && Itself8(path, front); }
+        /// <summary>What the last step is about to do to a file that was there before. The check that is made meanwhile has to know it.</summary>
+        public string Altering8(string path) { path = Environment.ExpandEnvironmentVariables((path ?? "").Trim()); return path.Length == 0 || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || !File.Exists(path) || made.Contains(path) ? null : path; }
 
         bool tried6;       // the plain way of working out a sum is being tried, and the other one comes after it
         Outcome Carry(Act a, Frame before)
@@ -460,13 +482,13 @@ namespace Yanzi
                             a = new Act { Verb = "open", Target = urls.Count == 1 ? "Edge " + urls[0] : real, Text = a.Text, Raw = a.Raw, Expect = a.Expect };
                         }
                         var pages = Page(a.Target); if (pages != null) { string start = pages[0]; Open(start, before); Remember(start, o); foreach (var part in pages.Skip(1)) { var step = Carry(new Act { Verb = "click", Target = part, Raw = "click " + part }, eye.Now()); if (!step.Ok || step.Break) { o.Break = true; Add(o, step.Note); return o; } } return o; }
-                        var whole = Regex.Match(a.Target, @"[a-zA-Z]:\\.*$"); string gone = whole.Success ? Gone(whole.Value.Trim().Trim('"', '」', ' ')) : null; if (gone != null) throw new Miss(gone); string way = Sheet(Same(a.Target)); if (whole.Success) Watch(whole.Value.Trim('"', '」', ' ')); var site = Regex.Match(way, @"https?://[^\s""]+", RegexOptions.IgnoreCase); var reach = !site.Success ? null : Look.Mute(site.Value) ? System.Threading.Tasks.Task.FromResult(false) : Look.Reach(site.Value, 4400); Open(way, before); string shut9 = site.Success ? barred9 ?? Barred9() : null; if (shut9 != null)
+                        var whole = Regex.Match(a.Target, @"[a-zA-Z]:\\.*$"); string gone = whole.Success ? Gone(whole.Value.Trim().Trim('"', '」', ' ')) : null, new8 = gone == null ? null : Fresh8(Goal, a.Target); if (gone != null && new8 == null) throw new Miss(gone); string way; if (new8 == null) way = Sheet(Same(a.Target)); else { string soon8 = soon; soon = new8; try { way = Sheet("记事本"); } finally { soon = soon8; } whole = Match.Empty; Add(o, "还没有这个文件，开了新的一页。写好以后 save " + new8); } if (whole.Success) Watch(whole.Value.Trim('"', '」', ' ')); var site = Regex.Match(way, @"https?://[^\s""]+", RegexOptions.IgnoreCase); var reach = !site.Success ? null : Look.Mute(site.Value) ? System.Threading.Tasks.Task.FromResult(false) : Look.Reach(site.Value, 4400); Open(way, before); string shut9 = site.Success ? barred9 ?? Barred9() : null; if (shut9 != null)
                         {
                             string stuck9 = ours9 != IntPtr.Zero ? Windows.Describe(ours9).App : Windows.Describe(Native.GetForegroundWindow()).App, other9 = stuck9.Equals("msedge", StringComparison.OrdinalIgnoreCase) ? "chrome" : "Edge"; IntPtr r9; if (ours9 != IntPtr.Zero && !strangers.Contains(ours9)) Native.SendMessageTimeout(ours9, 0x10, IntPtr.Zero, IntPtr.Zero, 2, 500, out r9); if (apps.Find(other9) == null) throw new Miss("「" + shut9 + "」这个提示挡住了 " + stuck9 + "，要他自己点掉，不能替他点。只是看内容就写 read 网址，不用浏览器；非用浏览器不可就 ask 他");
                             Open(other9 + " " + site.Value, eye.Now()); Add(o, stuck9 + " 被它自己的提示「" + shut9 + "」挡住了，是用 " + other9 + " 打开的"); if (barred9 != null || Barred9() != null) throw new Miss("两个浏览器都被提示挡住了。写 read 网址，不用浏览器");
                         }
-                        if (reach != null && !reach.Result) { string no = Dead9(new Uri(site.Value).Host); if (no != null) throw new Miss(no); } if (site.Success) { bool there = Loaded(9000); string no = Refusal9(); for (int k = 0; k < 2 && no != null; k++) { Thread.Sleep(k == 0 ? 1200 : 2800); Hand.Press("f5"); Thread.Sleep(500); there = Loaded(4000); string still = Refusal9(); if (still == null) Add(o, "第一次网站报错「" + no + "」，刷新以后好了"); no = still; } if (no != null) throw new Miss("网站没有让看这一页，它说「" + no + "」。隔几秒刷新过两次还是这样，不要再开这个网址。换一个来源；只有这里有的话，you 请他自己在这个浏览器里点开，他点开了你再接着看"); if (!there) Add(o, "网页还没加载完"); } Remember(way, o); var path = Regex.Match(a.Target, @"[a-zA-Z]:\\.*$"); string file = path.Success ? path.Value.Trim('"', '」') : ""; Fresh = null; FreshIn = IntPtr.Zero;
-                        if (pictures.IsMatch(file) && File.Exists(file)) { string p = Picture(file); if (p != null) Add(o, p); eye.Settle(eye.Latest, 200, 150, 1200); } Fresh = eye.Now(); FreshIn = Native.GetForegroundWindow(); return o;
+                        if (reach != null && !reach.Result) { string no = Dead9(new Uri(site.Value).Host); if (no != null) throw new Miss(no); } if (site.Success) { early8 = 0; bound8 = new Uri(site.Value).Host; bool there; try { there = Loaded(9000); } finally { bound8 = null; } string no = Refusal9(); for (int k = 0; k < 2 && no != null; k++) { Nap.Fixed(k == 0 ? 1200 : 2800); Hand.Press("f5"); Nap.Fixed(500); there = Loaded(4000); string still = Refusal9(); if (still == null) Add(o, "第一次网站报错「" + no + "」，刷新以后好了"); no = still; } if (no != null) throw new Miss("网站没有让看这一页，它说「" + no + "」。隔几秒刷新过两次还是这样，不要再开这个网址。换一个来源；只有这里有的话，you 请他自己在这个浏览器里点开，他点开了你再接着看"); if (!there) Add(o, "网页还没加载完"); } Remember(way, o); var path = Regex.Match(a.Target, @"[a-zA-Z]:\\.*$"); string file = path.Success ? path.Value.Trim('"', '」') : ""; Fresh = null; FreshIn = IntPtr.Zero;
+                        if (pictures.IsMatch(file) && File.Exists(file)) { string p = Picture(file); if (p != null) Add(o, p); eye.Rest(130, 1200); } Fresh = eye.Before(); FreshIn = Native.GetForegroundWindow(); return o;
                     }
                 case "switch": Switch(a.Target); eye.Settle(before, 250, 120, 1200); return o;
                 case "click": case "double": case "triple": case "right": case "hover":
@@ -474,11 +496,12 @@ namespace Yanzi
                     {
                         if (a.Verb == "click" && Regex.IsMatch(a.Target, @"^「?[^「」<>]{1,40}(\s*[>›＞]\s*[^「」<>]{1,40})+」?$") && reader.Treed()) return Carry(new Act { Verb = "tree", Target = a.Target.Trim('「', '」', ' '), Raw = a.Raw }, before);
                         if (a.Verb == "click" && (Turn(a.Target, o) || Aside(a.Target, o))) return o;
-                        if (a.Verb == "right") Above(a.Target, before); string what; Point p = Place(a.Target, out what); if (a.Verb != "hover") Guard(what, p); string from = a.Verb == "hover" ? null : Address(); bool blind = a.Verb == "click" && (aimed == null || aimed.Kind == "画面"); var had = blind ? reader.Focused() : null;
+                        if (a.Verb == "right") Above(a.Target, before); string what; Point p = Place(a.Target, out what); if (a.Verb != "hover") Guard(what, p); string in8 = a.Verb == "double" && aimed != null && aimed.Kind != "画面" && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass" ? Here() : null, item8 = in8 == null ? null : Bald(aimed.Name); string from = a.Verb == "hover" ? null : Address(); bool blind = a.Verb == "click" && (aimed == null || aimed.Kind == "画面"); var had = blind ? reader.Focused() : null;
                         if (a.Verb == "hover") Hand.Hover(p); else Hand.Click(p, a.Verb == "right", a.Verb == "double" ? 2 : a.Verb == "triple" ? 3 : 1, a.Hold); if (a.Verb == "click" && blind && Paints(Windows.Describe(Native.GetForegroundWindow()))) inked = p;
-                        var c = eye.Settle(before, 380, 130, 1800);
-                        if (a.Verb == "right") { bool up = false; for (long s = Clock.Ms; !up && Clock.Ms - s < 1600; Thread.Sleep(50)) up = reader.Read(900).Items.Any(i => i.Kind == "菜单项" && i.Window != IntPtr.Zero && Windows.Describe(i.Window).Popup); if (up) { eye.Settle(eye.Latest, 90, 90, 600); return o; } c = eye.Settle(before, 0, 0, 0); }
+                        var c = eye.Settle(before, 380, 130, 1800, aimed == null || a.Verb == "hover" ? new Rectangle(p.X - 24, p.Y - 24, 48, 48) : aimed.Box); if (in8 != null) Arrive8(in8, item8);
+                        if (a.Verb == "right") { bool up = false; for (long s = Clock.Ms; !up && Clock.Ms - s < 1600; Nap.Till(50)) up = reader.Read(900).Items.Any(i => i.Kind == "菜单项" && i.Window != IntPtr.Zero && Windows.Describe(i.Window).Popup); if (up) { eye.Rest(48, 600); return o; } c = eye.Settle(before, 0, 0, 0); }
                         if (a.Verb != "hover" && (aimed == null || aimed.Kind != "输入框" && aimed.Kind != "复选框" && aimed.Kind != "单选" && aimed.Kind != "下拉框")) Follow(o, from);
+                        if (c.Cells == 0 && a.Verb == "click" && early8 > 0 && Clock.Ms - early8 < 6000) { early8 = 0; if (Loaded(5000)) return Carry(a, eye.Now()); }       // pressed before the page was ready to hear it
                         if (c.Cells == 0 && a.Verb != "hover") Add(o, "画面没有变化");
                         if (blind) { var has = reader.Focused(); if (has != null && has.Kind != "文档" && has.Name.Length > 0 && (had == null || has.Name != had.Name)) Add(o, "点到了" + has.Kind + "「" + Yanzi.Scene.Cut(has.Name, 60) + "」"); }       // aimed by eye: say what was really hit
                         if (a.Verb == "click" && what.Length > 0) { var tick = reader.Read(900).Items.FirstOrDefault(i => (i.Kind == "复选框" || i.Kind == "单选") && i.Name == what && Math.Abs(i.Center.Y - p.Y) < 40); if (tick != null) Add(o, "「" + what + "」现在是" + (tick.On ? "已选" : "未选")); } return o;
@@ -494,7 +517,7 @@ namespace Yanzi
                         if (Shift(a, o)) return o;
                         if (pasted.Length == 1 && Regex.Replace(Key(a.Target.Trim(' ', '「', '」')), @"-(副本|copy)(\(\d+\))?(?=\.|$)", "") == Key(pasted[0]) && Key(a.Target.Trim(' ', '「', '」')) != Key(pasted[0])) { a = new Act { Verb = a.Verb, Target = pasted[0], Text = a.Text, Raw = a.Raw }; Add(o, "粘贴过来的叫「" + pasted[0] + "」"); }
                         string what; Point p = Place(a.Target, out what); Guard("", p); Hand.Click(p, false, 1, null); eye.Settle(before, 260, 110, 900); Hand.PlainLetters(); Hand.Press("f2"); var box = Edits(1500); if (box == null) throw new Miss("「" + a.Target + "」没有进入改名状态");
-                        Hand.Press("ctrl+a"); Thread.Sleep(30); Hand.Type(a.Text); Thread.Sleep(60); box = reader.Focused(); if (box != null && box.Value.Length > 0 && box.Value != a.Text) { Hand.Press("ctrl+a"); Hand.Type(a.Text); Thread.Sleep(60); }
+                        Hand.Press("ctrl+a"); Nap.Fixed(30); Hand.Type(a.Text); Nap.Fixed(60); box = reader.Focused(); if (box != null && box.Value.Length > 0 && box.Value != a.Text) { Hand.Press("ctrl+a"); Hand.Type(a.Text); Nap.Fixed(60); }
                         Hand.Press("enter"); eye.Settle(eye.Latest, 300, 140, 1500); if (Named(a.Text, 1500) == null) { o.Break = true; Add(o, "没有看到新名字「" + a.Text + "」"); } else Add(o, "看到了「" + a.Text + "」"); return o;
                     }
                 case "drag":
@@ -507,18 +530,18 @@ namespace Yanzi
                         if (a.Hold == "shift") { int side = Math.Min(Math.Abs(q.X - p.X), Math.Abs(q.Y - p.Y)); q = new Point(p.X + Math.Sign(q.X - p.X) * side, p.Y + Math.Sign(q.Y - p.Y) * side); }        // not every program looks at the shift key
                         Hand.Drag(p, q, a.Hold); if (Paints(Windows.Describe(Native.GetForegroundWindow())) && drawn.Any(i => i.Box.Contains(p))) inked = p; eye.Settle(before, 400, 160, 1800); if (eye.Changed(before, eye.Latest, Rectangle.FromLTRB(Math.Min(p.X, q.X) - 4, Math.Min(p.Y, q.Y) - 4, Math.Max(p.X, q.X) + 4, Math.Max(p.Y, q.Y) + 4)) < 12) Add(o, "拖过的地方没有变化" + where); return o;
                     }
-                case "move": case "copy": case "shortcut": Shift(a, o); return o;
+                case "move": case "copy": case "shortcut": Shift(a, o); return o; case "mkdir": Folders8(a, o); return o;
                 case "zip": case "unzip": Packed(a, o); return o;
                 case "tree":
                     {
                         Ours(Windows.Describe(Native.GetForegroundWindow())); var path = Regex.Split(a.Target, @"\s*(?:>|›|＞|→|->)\s*").Select(x => Grammar.Bare(x)).Where(x => x.Length > 0).ToArray(); string call = null; var last1 = path.Length == 0 ? Match.Empty : Regex.Match(path[path.Length - 1], @"^(?:(.*?)\s*(?:存?为|记为|\bas\b)?\s*)\{\s*([^{}]{1,24}?)\s*\}$", RegexOptions.IgnoreCase); if (last1.Success) { call = last1.Groups[2].Value; path = path.Take(path.Length - 1).Concat(last1.Groups[1].Value.Trim().Length > 0 ? new[] { last1.Groups[1].Value.Trim() } : new string[0]).ToArray(); }       // 网络适配器 > {名单}: the name for what hangs below it
                         if (path.Length == 0) throw new Miss("tree 后面写一层层的名字，比如 tree Windows 日志 > 系统"); Rectangle at; string inside = null;       // inside: the last name is no branch of the tree, it stands in the list beside it
-                        for (long s = Clock.Ms; ; Thread.Sleep(200)) try { try { at = reader.Branch(path, Key); } catch (Miss) { if (path.Length < 2 || inside != null) throw; inside = path.Last(); path = path.Take(path.Length - 1).ToArray(); at = reader.Branch(path, Key); } break; } catch (System.Runtime.InteropServices.COMException) { if (Clock.Ms - s > 8000) throw new Miss("这棵树没有回应，再试一次"); }       // the program is still busy loading
+                        for (long s = Clock.Ms; ; Nap.For(200)) try { try { at = reader.Branch(path, Key); } catch (Miss) { if (path.Length < 2 || inside != null) throw; inside = path.Last(); path = path.Take(path.Length - 1).ToArray(); at = reader.Branch(path, Key); } break; } catch (System.Runtime.InteropServices.COMException) { if (Clock.Ms - s > 8000) throw new Miss("这棵树没有回应，再试一次"); }       // the program is still busy loading
                         if (at.Width < 2 || at.Height < 2) throw new Miss("「" + path.Last() + "」不在看得到的地方"); int lag = Windows.Parts(Native.GetForegroundWindow()).Count > 1 ? 1500 : 0; Hand.Click(new Point(at.X + Math.Min(at.Width / 2, 60), at.Y + at.Height / 2), false, 1, null); eye.Settle(before, 400, 180, 3000); reader.Rest(lag); if (inside == null)
                         {
                             Add(o, "选中了「" + path.Last() + "」"); var twigs = reader.Twigs(); if (twigs.Count > 0) { sheets.Keep(string.Join("⏎", twigs)); sheets.Alias(path.Last()); if (call != null) sheets.Alias(call); Notes.Add("「" + path.Last() + "」下面有 " + twigs.Count + " 项：" + string.Join("；", twigs.Take(200))); Add(o, "它下面有 " + twigs.Count + " 项：" + string.Join("；", twigs.Take(12)) + (twigs.Count > 12 ? "；……" : "") + "。要把它们一行一个写出来就 type {" + (call ?? "结果") + "}"); } else if (call != null) Add(o, "它下面没有别的了"); return o;
                         }
-                        Item one = null; for (long s = Clock.Ms; one == null && Clock.Ms - s < 3000; Thread.Sleep(80)) one = reader.Read(900).Items.FirstOrDefault(i => (i.Kind == "列表项" || i.Kind == "数据项") && !i.Disabled && Key(i.Name) == Key(inside)); if (one == null) throw new Miss("「" + path.Last() + "」下面没有「" + inside + "」，旁边的列表里也没有");
+                        Item one = null; for (long s = Clock.Ms; one == null && Clock.Ms - s < 3000; Nap.Till(80)) one = reader.Read(900).Items.FirstOrDefault(i => (i.Kind == "列表项" || i.Kind == "数据项") && !i.Disabled && Key(i.Name) == Key(inside)); if (one == null) throw new Miss("「" + path.Last() + "」下面没有「" + inside + "」，旁边的列表里也没有");
                         Hand.Click(Aim(one), false, 1, null); eye.Settle(eye.Latest, 300, 130, 1500); Add(o, "「" + inside + "」不在树里，在「" + path.Last() + "」的列表里，选中了它"); return o;
                     }
                 case "find":
@@ -529,7 +552,7 @@ namespace Yanzi
                     }
                 case "each": return Each(a, o);
                 case "next": return Others(a, Do, () => false);
-                case "read": Notes.RemoveAll(n => n.Length == 0); Study(a.Text, o); return o;
+                case "read": eye.Rest(130, 700); Notes.RemoveAll(n => n.Length == 0); Study(a.Text, o); return o;
                 case "get":
                     {
                         var lines6 = Regex.Match(a.Target, @"^(?:这里|全文|总共|一共)?(?:有)?(?:的)?(?:总?行数|条数|总数|个数|[几多]少?[行条个])(?:\s*(?:存?为|记为|\bas\b)\s*\{\s*(?<n>[^{}]{1,24}?)\s*\})?$", RegexOptions.IgnoreCase); if (lines6.Success && string.Equals(Windows.Describe(Native.GetForegroundWindow()).App, "notepad", StringComparison.OrdinalIgnoreCase))
@@ -559,12 +582,16 @@ namespace Yanzi
                             if (days2 != null) { string of2 = a.Target.Trim(' ', '「', '」', '"'); sheets.Take(of2, days2, null, null); Notes.RemoveAll(n => n.StartsWith("「" + of2 + "」是 ", StringComparison.Ordinal)); Notes.Add("「" + of2 + "」是 " + days2); Add(o, "是「" + days2 + "」"); return o; }
                         }
                         var entire = Regex.Match(a.Target, @"^(.{4,}?)\s*的?\s+(?:的\s*)?(?:title|标题|全名|全称|完整的?(?:名称|标题|书名|名字)|text|文字)$", RegexOptions.IgnoreCase); if (entire.Success && reader.Read(900).Items.Any(i => i.Name.Length > 0 && Key(i.Name).StartsWith(Key(Grammar.Bare(entire.Groups[1].Value)), StringComparison.Ordinal))) return Carry(new Act { Verb = "get", Target = Grammar.Bare(entire.Groups[1].Value), Raw = a.Raw }, before);
-                        var disk = drive.Match(a.Target); if (disk.Success && Regex.IsMatch(a.Target, "可用|剩|空闲|空间|容量|大小|free", RegexOptions.IgnoreCase) && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass" && Key(Windows.Describe(Native.GetForegroundWindow()).Title).IndexOf("此电脑", StringComparison.Ordinal) < 0 && !reader.Read(900).Items.Any(i => i.Kind == "列表项" && Bald(i.Name).EndsWith("(" + disk.Groups[1].Value.ToUpperInvariant() + ":)", StringComparison.Ordinal))) Open("此电脑", before);       // the room on a drive is shown there and nowhere else
+                        var disk = drive.Match(a.Target); if (disk.Success && Dry.Page == null && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass" && Regex.IsMatch(a.Target, @"可用|剩|空闲|\bfree\b", RegexOptions.IgnoreCase))       // Windows itself knows it, in the same words as the Explorer. No other window has to come up for that
+                        {
+                            string left8 = Machine.Left8(disk.Groups[1].Value[0]); if (left8 != null) { string of8 = Yanzi.Scene.Cut(a.Target.Trim(' ', '「', '」', '"'), 60); sheets.Take(of8, left8, null, null); Notes.RemoveAll(n => n.StartsWith("「" + of8 + "」是 ", StringComparison.Ordinal)); Notes.Add("「" + of8 + "」是 " + left8); Add(o, "是「" + left8 + "」（问的是 Windows 自己）"); return o; }
+                        }
+                        if (disk.Success && Regex.IsMatch(a.Target, "可用|剩|空闲|空间|容量|大小|free", RegexOptions.IgnoreCase) && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass" && Key(Windows.Describe(Native.GetForegroundWindow()).Title).IndexOf("此电脑", StringComparison.Ordinal) < 0 && !reader.Read(900).Items.Any(i => i.Kind == "列表项" && Bald(i.Name).EndsWith("(" + disk.Groups[1].Value.ToUpperInvariant() + ":)", StringComparison.Ordinal))) Open("此电脑", before);       // the room on a drive is shown there and nowhere else
                         var several = Several(a.Target); if (several != null && !reader.Read(900).Items.Any(i => Key(i.Name) == Key(a.Target)))
                         {
-                            var told = new List<string>(); var none = new List<string>();
-                            try { foreach (var n in several) try { told.Add("「" + n + "」" + Carry(new Act { Verb = "get", Target = n, Raw = "get " + n }, before).Note); } catch (Miss) { none.Add(n); hurry = true; } } finally { hurry = false; }
-                            if (told.Count == 0) throw new Miss("屏幕上没有找到「" + string.Join("」、「", none) + "」，取不到"); sheets.Several(string.Join(" / ", told)); Add(o, string.Join("；", told)); if (none.Count > 0) { o.Break = true; Add(o, "没有找到「" + string.Join("」、「", none) + "」，要到别的窗口去取"); } return o;
+                            var told = new List<string>(); var none = new List<string>(); var each8 = new List<KeyValuePair<string, string>>();
+                            try { foreach (var n in several) try { told.Add("「" + n + "」" + Carry(new Act { Verb = "get", Target = n, Raw = "get " + n }, before).Note); if (sheets.Got.ContainsKey("")) each8.Add(new KeyValuePair<string, string>(n, sheets.Got[""])); } catch (Miss) { none.Add(n); hurry = true; } } finally { hurry = false; }
+                            if (told.Count == 0) throw new Miss("屏幕上没有找到「" + string.Join("」、「", none) + "」，取不到"); sheets.Several(string.Join(" / ", told), each8); Add(o, string.Join("；", told)); if (none.Count > 0) { o.Break = true; Add(o, "没有找到「" + string.Join("」、「", none) + "」，要到别的窗口去取"); } return o;
                         }
                         if (Web(Windows.Describe(Native.GetForegroundWindow())) && !numbered.IsMatch(a.Target))
                         {
@@ -590,17 +617,18 @@ namespace Yanzi
                         }
                         var from5 = Windows.Describe(Native.GetForegroundWindow()); if (from5.Title == "计算器" || from5.Title == "Calculator")       // get 升: the unit names the value in the converter
                         {
-                            string unit = Key(Regex.Replace(a.Target.Trim(' ', '「', '」', '"'), @"\s*(?:的\s*)?(?:数?值|结果|数字|输出框?)$", "")); var turned = reader.Read(900).Items.Select(i => converted.Match(Bald(i.Name))).Where(x => x.Success).ToList(); var hit = turned.Where(x => Key(x.Groups["u"].Value) == unit).ToList(); string way = string.Join("，", turned.Select(x => x.Value).Distinct());
+                            string unit = Key(Regex.Replace(a.Target.Trim(' ', '「', '」', '"'), @"\s*(?:的\s*)?(?:数?值|数目?|结果|数字|输出框?)$", "")); Func<List<Match>> turns8 = () => reader.Read(900).Items.Select(i => converted.Match(Bald(i.Name))).Where(x => x.Success).ToList(); var turned = turns8(); if (turned.Count > 1 && unit.Length > 0 && !turned.Any(x => Key(x.Groups["u"].Value) == unit) && !Regex.IsMatch(a.Target, "转换|换算|结果|显示|输入|输出|convert", RegexOptions.IgnoreCase) && Into8(Regex.Replace(a.Target.Trim(' ', '「', '」', '"'), @"\s*(?:的\s*)?(?:数?值|数目?|结果|数字|输出框?)$", ""))) turned = turns8(); var hit = turned.Where(x => Key(x.Groups["u"].Value) == unit).ToList(); string way = string.Join("，", turned.Select(x => x.Value).Distinct());
                             if (Regex.IsMatch(a.Target.Trim(' ', '「', '」', '"'), "^(?:换算|转换)?后?的?(?:结果|输出|得数|答案)的?(?:数?值|数字|数)?$")) hit = turned.Where(x => Regex.IsMatch(x.Value, "^(?:转换成|转换为|Converts? into)", RegexOptions.IgnoreCase)).Take(1).ToList();       // the result is what it was turned into
                             if (unit.Length > 0 && hit.Count > 0 && hit.All(x => x.Value == hit[0].Value)) { string v = hit[0].Groups["v"].Value + " " + hit[0].Groups["u"].Value, of = a.Target.Trim(' ', '「', '」', '"'); sheets.Take(of, v, null, null); Notes.RemoveAll(n => n.StartsWith("「" + of + "」是 ", StringComparison.Ordinal)); Notes.Add("「" + of + "」是 " + v); Add(o, "是「" + v + "」"); return o; }
                             if (turned.Count > 1 && unit.Length > 0 && hit.Count == 0 && !Regex.IsMatch(a.Target, "转换|换算|结果|显示|convert", RegexOptions.IgnoreCase) && !reader.Read(900).Items.Any(i => Key(i.Name).Contains(unit) || Key(i.Value).Contains(unit))) throw new Miss("换算的单位里没有「" + a.Target.Trim(' ', '「', '」') + "」，现在是：" + way + "。先换「输出单元」，再取");
                         }
                         Action<string> give = v => { v = Unmarked8(v); string of = Yanzi.Scene.Cut(a.Target.Trim(' ', '「', '」', '"'), 60); sheets.Take(of, v, null, null); Notes.RemoveAll(n => n.StartsWith("「" + of + "」是 ", StringComparison.Ordinal)); Notes.Add("「" + of + "」是 " + v); Add(o, "是「" + v + "」"); };
-                        if (headline.IsMatch(a.Target.Trim(' ', '「', '」', '"')) && Web(Windows.Describe(Native.GetForegroundWindow()))) { string v = reader.Headline(); if (v != null) { give(v); return o; } throw new Miss(reader.Headings != null ? "网页上有 " + reader.Headings.Count + " 个大标题：" + string.Join("、", reader.Headings.Take(8)) + "，写明要哪一个" : "这个网页没有标出大标题，看画面定"); }
+                        if (headline.IsMatch(a.Target.Trim(' ', '「', '」', '"')) && Web(Windows.Describe(Native.GetForegroundWindow()))) { string v = null; int calm8 = 0; for (long t = Clock.Ms; ; Nap.For(70)) { v = reader.Headline(); if (v != null || reader.Headings != null || Clock.Ms - t > 1100) break; calm8 = Turning(Windows.Describe(Native.GetForegroundWindow())) ? 0 : calm8 + 1; if (calm8 > 2) break; } if (v != null) { give(v); return o; }
+                            if (reader.Headings == null) { bool shown8; v = reader.Titled8(out shown8); if (v != null) { give(v); Add(o, shown8 ? "网页没有标出哪一行是大标题，这一行和网页的标题一样" : "网页上没有标出大标题，这是网页自己的标题，也就是标签上的字"); return o; } } throw new Miss(reader.Headings != null ? "网页上有 " + reader.Headings.Count + " 个大标题：" + string.Join("、", reader.Headings.Take(8)) + "，写明要哪一个" : "这个网页没有标出大标题，看画面定"); }
                         if (Regex.IsMatch(a.Target, "进制|HEX|DEC|OCT|BIN", RegexOptions.IgnoreCase)) { string v = Within(a.Target, reader.Read(900).Items); if (v != null) { give(v); return o; } }
                         if (Regex.IsMatch(a.Target, "结果|显示|答案|得数|result|display|answer", RegexOptions.IgnoreCase))       // what a calculator shows is called "显示为 381"
                         {
-                            Thread.Sleep(60); var shown = reader.Read(900).Items.Select(i => Regex.Match(Bald(i.Name), @"^(?:显示为|Display is)\s*(-?\d[\d.,]*)$", RegexOptions.IgnoreCase)).FirstOrDefault(x => x.Success);
+                            Nap.For(60); var shown = reader.Read(900).Items.Select(i => Regex.Match(Bald(i.Name), @"^(?:显示为|Display is)\s*(-?\d[\d.,]*)$", RegexOptions.IgnoreCase)).FirstOrDefault(x => x.Success);
                             if (shown != null) { string v = Regex.Replace(shown.Groups[1].Value, @"(?<=\d),(?=\d{3})", ""), of = a.Target.Trim(' ', '「', '」', '"'); sheets.Take(of, v, null, null); Notes.RemoveAll(n => n.StartsWith("「" + of + "」是 ", StringComparison.Ordinal)); Notes.Add("「" + of + "」是 " + v); Add(o, "是「" + v + "」"); return o; }
                         }
                         if (m.Success) { int id = int.Parse(m.Groups[1].Value); seen = Scene.Items; it = seen.FirstOrDefault(x => x.Id == id); if (it == null) throw new Miss("清单里没有 " + a.Target); asked = it.Name; if (Yanzi.Scene.Long(it) && it.Value.Trim().Length == 0) { string full = Bald(it.Name), of = Yanzi.Scene.Cut(it.Name, 60); sheets.Take(of, full, null, null); Notes.Add("「" + of + "」的全文是 " + Yanzi.Scene.Cut(full, 400)); Add(o, "全文是「" + Yanzi.Scene.Cut(full, 400) + "」"); return o; } }
@@ -610,18 +638,22 @@ namespace Yanzi
                             var where1 = Windows.Describe(Native.GetForegroundWindow()); if (!Web(where1))       // a switch has no words of its own, only on and off. The words beside it say what it is for
                             {
                                 string of1 = Key(Regex.Replace(a.Target.Trim(' ', '「', '」', '"'), @"\s*的?\s*(?:现在的?|当前的?)?\s*(?:开关)?(?:状态|开关)$", "")); Func<List<Item>> turns = () => first.Where(i => i.Kind == "按钮" && i.Turned >= 0 && Key(i.Name) == of1).ToList(); var set1 = turns();
-                                for (long s1 = Clock.Ms; set1.Count == 0 && where1.Title == "设置" && first.Any(i => Key(i.Name) == of1) && Clock.Ms - s1 < 400; ) { Thread.Sleep(60); first = reader.Read(900).Items; set1 = turns(); }
+                                Func<bool> told1 = () => first.Where(i => Key(i.Name) == of1).Any(l => first.Any(i => i != l && i.Words && i.Name.Trim().Length > 0 && Math.Abs(i.Center.Y - l.Center.Y) < Math.Max(8, l.Box.Height / 2) && i.Box.X >= l.Box.Right - 4 && !Regex.IsMatch(i.Name.Trim(), "^(?:开|关|On|Off)$", RegexOptions.IgnoreCase)));       // its value stands beside it already: then it is no switch
+                                for (long s1 = Clock.Ms; set1.Count == 0 && where1.Title == "设置" && first.Any(i => Key(i.Name) == of1) && Clock.Ms - s1 < 400 && !told1(); ) { Nap.Till(40); first = reader.Read(900).Items; set1 = turns(); }
                                 if (set1.Count == 1) { give(set1[0].Turned == 1 ? "开" : "关"); return o; }
                             }
                             if (!first.Any(i => Key(i.Name) == Key(a.Target))) { string plain = Within(a.Target, first); if (plain != null) { give(plain); return o; } string at = Holding(a.Target, first); if (at != null) { Add(o, at); return o; } }
                             string page2 = where1.Title == "设置" && !hurry ? Elsewhere(a.Target.Trim(' ', '「', '」', '"')) : null; bool drawn2 = string.Equals(Windows.Describe(Native.GetForegroundWindow()).App, "mspaint", StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(a.Target, "宽|高|尺寸|大小|像素|缩放");       // what stands in a picture is never in the list: no use waiting for it
-                            for (long s = Clock.Ms; ; Thread.Sleep(80))
+                            it = null; HashSet<string> saw8 = null; long saw8At = 0; bool big8 = false; for (long s = Clock.Ms; ; Nap.For(80))
                             {
                                 if (reader.TiredAt > s) { string early = Within(a.Target, reader.Read(900).Items); if (early != null) { give(early); return o; } }       // every further question costs a busy program time
-                                it = Rowed(a.Target) ?? Named(a.Target, 250, true, true); if (it != null) break; string other = Akin(a.Target); if (other != null && (it = Named(other, 1500, true, true)) != null) { asked = other; called = "（界面上叫「" + other + "」）"; break; }
-                                var now = reader.Read(900); string v = Within(a.Target, now.Items); if (v != null) { give(v); return o; }
+                                if (!big8 || reader.Read(900).Items.Any(i => Key(i.Name).Contains(Key(a.Target)))) { it = Rowed(a.Target) ?? Named(a.Target, 250, true, true); if (it != null) break; string other = Akin(a.Target); if (other != null && (it = Named(other, 1500, true, true)) != null) { asked = other; called = "（界面上叫「" + other + "」）"; break; } }
+                                var now = reader.Read(900); if (!now.Partial && reader.Lasts8 > 700 && !Windows.Busy())       // everything in it has been looked at. When that says the same twice, a third time brings nothing
+                                {
+                                    big8 = true; var names8 = new HashSet<string>(now.Items.Select(i => Regex.Replace(Key(i.Name), @"[\d.,%]+", "#"))); if (saw8 == null || names8.Count(n => !saw8.Contains(n)) > 2 + names8.Count / 12) { saw8 = names8; saw8At = Clock.Ms; } else if (Clock.Ms - saw8At > 1000 && Within(a.Target, now.Items) == null) break;
+                                } string v = Within(a.Target, now.Items); if (v != null) { give(v); return o; }
                                 if (page2 != null && Clock.Ms - s > 600 && warned.Add("page " + page2 + a.Target)) { Carry(new Act { Verb = "open", Target = page2, Text = "", Raw = "open " + page2 }, before); var got4 = Carry(a, before); Add(got4, "在 " + page2 + " 这一页取的"); return got4; }       /* 时区 stands on another page of Settings */
-                                if (hurry || drawn2 && Clock.Ms - s > 150 || Clock.Ms - s > (reader.TiredAt > s ? 15000 : 3700) || Rested(s, 1200) && !Windows.Busy()) break;
+                                if (hurry || drawn2 && Clock.Ms - s > 150 || Clock.Ms - s > (reader.TiredAt > s ? 15000 : 3700) || Still6(s, 1200) && !Windows.Busy()) break;
                             }
                             if (it == null)
                             {
@@ -641,7 +673,7 @@ namespace Yanzi
                         if (called.Length == 0) called = Called(asked); string got = Beside(it, asked, seen); if (Key(got) == Key(it.Name)) { string set = reader.Chosen(it.Name); if (set.Length > 0) got = set; }       // the label of a drop-down list and the list itself have the same name
                         if (it.Words && it.Kind != "列标题" && seen.Any(i => i.Kind == "按钮" && got == Bald(i.Name)) && !Web(Windows.Describe(it.Window)))       // a heading at the lower edge, and nothing but a button beside it: what it stands for is further down
                         {
-                            Hand.Hover(it.Center); Thread.Sleep(40); var still = eye.Now(); Hand.Scroll(-4, false); eye.Settle(still, 300, 120, 900); var after = reader.Read(900).Items; var same = after.FirstOrDefault(i => i.Kind == it.Kind && i.Name == it.Name); if (same != null) { it = same; seen = after; got = Beside(it, asked, seen); }
+                            Hand.Hover(it.Center); Nap.Fixed(40); var still = eye.Now(); Hand.Scroll(-4, false); eye.Settle(still, 300, 120, 900); var after = reader.Read(900).Items; var same = after.FirstOrDefault(i => i.Kind == it.Kind && i.Name == it.Name); if (same != null) { it = same; seen = after; got = Beside(it, asked, seen); }
                         }
                         var room = Regex.Match(got, @"^\W*([\d.,]+\s*[KMGT]B)\s*(?:可用\s*[,，]\s*共|free of)\s*[\d.,]+\s*[KMGT]B$", RegexOptions.IgnoreCase); if (room.Success && Regex.IsMatch(a.Target, "可用|剩|空闲|free", RegexOptions.IgnoreCase)) got = room.Groups[1].Value;       // what is left of a drive was asked for, not its size
                         if (got.Length == 0) throw new Miss("「" + it.Name + "」旁边没有内容可以取"); string label = Yanzi.Scene.Cut(called.StartsWith("（界面上", StringComparison.Ordinal) ? a.Target : asked, 60);
@@ -657,9 +689,9 @@ namespace Yanzi
                         if (parts1.Count > 0) throw new Miss("刚才取到的是「" + Yanzi.Scene.Cut(from1, 120) + "」，不是一行一个数，加不了。先把每个数都取到，或者写算式，比如 calc 12.5+3*2");
                     }
                     var named2 = naming.Match(a.Text); if (named2.Success) { var got5 = Carry(new Act { Verb = "calc", Text = named2.Groups[1].Value.Trim(), Raw = a.Raw }, before); sheets.Alias(named2.Groups[2].Value.Trim()); return got5; } string unit5, ready5 = Units5(a.Text, out unit5); if (ready5 != null) { sheets.Keep(ready5); Notes.Add(a.Text + " = " + ready5); Add(o, "等于 " + ready5 + "。" + unit5); return o; } int many; string sum = Sums.Work(!a.Text.Contains("{") ? a.Text : Regex.Replace(a.Text, @"\{[^{}]+\}", m => { string v = sheets.Fill(m.Value); var one = Regex.Matches(v, @"(?<![\d.])-?\d[\d,]*(?:\.\d+)?%?"); return one.Count == 1 && one[0].Length < v.Trim().Length ? one[0].Value : v; }), out many);       /* "18.92706 升" counts as the one number in it */ sheets.Keep(sum); Notes.Add(a.Text + " = " + sum + (many > 2 ? "（" + many + " 个数）" : "")); Add(o, "等于 " + sum + (many > 2 ? "，一共 " + many + " 个数" : "")); return o; }
-                case "fill": { var into9 = Windows.Describe(Native.GetForegroundWindow()); string bare4 = a.Text.Trim(); if (Dialog(into9) && Goal != null && Regex.IsMatch(bare4, @"^[^\\/:<>|""*?]+\.\w{1,5}$")) { var whole4 = Regex.Matches(Goal, @"[A-Za-z]:\\(?:[^\s\\<>|""*?，。；、（）]+\\)*" + Regex.Escape(bare4), RegexOptions.IgnoreCase).Cast<Match>().Select(x => x.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList(); if (whole4.Count == 1) bare4 = whole4[0]; }      // only the name in a save window: it would land in whatever folder was used last
+                case "fill": { if (Measured8(a, before, o)) return o; var into9 = Windows.Describe(Native.GetForegroundWindow()); string bare4 = a.Text.Trim(); if (Dialog(into9) && Goal != null && Regex.IsMatch(bare4, @"^[^\\/:<>|""*?]+\.\w{1,5}$")) { var whole4 = Regex.Matches(Goal, @"[A-Za-z]:\\(?:[^\s\\<>|""*?，。；、（）]+\\)*" + Regex.Escape(bare4), RegexOptions.IgnoreCase).Cast<Match>().Select(x => x.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList(); if (whole4.Count == 1) bare4 = whole4[0]; }      // only the name in a save window: it would land in whatever folder was used last
                     if (Dialog(into9) && Regex.IsMatch(bare4, @"^[A-Za-z]:\\[^<>|""*?]+\.\w{1,5}$") && !a.Target.Contains("地址") && Regex.IsMatch(into9.Title, "另存|保存|存为|输出|导出|save|export", RegexOptions.IgnoreCase)) { var kept9 = Carry(new Act { Verb = "save", Target = bare4, Text = "", Raw = "save " + bare4 }, before); stored9 = Clock.Ms; return kept9; } Unit9(a, o);
-                    string what; var offer6 = Windows.Describe(Native.GetForegroundWindow()).Class == "#32770" ? Offered6(a.Target, a.Text) : null; if (offer6 != null) { if (offer6.On) { Add(o, "本来就选着「" + offer6.Name + "」"); return o; } Guard("「" + offer6.Name + "」", offer6.Center); Hand.Click(offer6.Center, false, 1, null); eye.Settle(before, 260, 90, 900); Add(o, "选了「" + offer6.Name + "」"); return o; } if (a.Target.Contains("地址") && Regex.IsMatch(a.Text.Trim(), @"^[a-zA-Z]:(\\|$)") && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass") return Carry(new Act { Verb = "open", Target = "文件资源管理器 " + a.Text.Trim(), Text = "", Raw = a.Raw }, before);      /* the address bar of a folder window */ if (day.IsMatch(a.Text)) Shut(); var bare1 = Regex.Match(a.Target.Trim(), @"^(.+?)\s*(?:输入|文本|编辑|下拉|选择)?(?:框|栏)$"); if (bare1.Success && Named(a.Target, 200, false, true) == null) a = new Act { Verb = "fill", Target = bare1.Groups[1].Value.Trim('「', '」', ' '), Text = a.Text, Raw = a.Raw }; var unit = Regex.Match(a.Target.Trim('「', '」', ' '), "^(年|月|周|天|日|小时|分钟|分|秒钟|秒)数$"); if (unit.Success && reader.Read(900).Items.Count(i => (i.Kind == "下拉框" || i.Kind == "输入框") && Key(i.Name) == unit.Groups[1].Value) == 1) a = new Act { Verb = "fill", Target = unit.Groups[1].Value, Text = a.Text, Raw = a.Raw }; if (day.IsMatch(a.Text) && !numbered.IsMatch(a.Target)) { var dates = reader.Read(900).Items.Where(i => i.Kind == "按钮" && (day.IsMatch(Bald(i.Value)) || Regex.IsMatch(i.Name, "日期|date", RegexOptions.IgnoreCase) && !Regex.IsMatch(i.Name, "计算|calculat", RegexOptions.IgnoreCase))).ToList(); if (dates.Count == 1 && Key(dates[0].Name) != Key(a.Target) && Regex.IsMatch(a.Target, "日期|日子|date", RegexOptions.IgnoreCase)) a = new Act { Verb = "fill", Target = dates[0].Name, Text = a.Text, Raw = a.Raw }; } Point p; filling = true; try { p = Place(a.Target, out what); } finally { filling = false; } Guard(what, p); if (aimed == null || aimed.Kind == "画面") Field(p); if (Choose(p, a.Text, before, o)) return o; Into(p); Fillable(); string root = searching.IsMatch(what) && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass" ? Here() : null; Hand.Press("ctrl+a"); Thread.Sleep(20); Write(a.Text, before, o, true); Seek(a.Text, root, o); return o; }
+                    string what; var offer6 = Windows.Describe(Native.GetForegroundWindow()).Class == "#32770" ? Offered6(a.Target, a.Text) : null; if (offer6 != null) { if (offer6.On) { Add(o, "本来就选着「" + offer6.Name + "」"); return o; } Guard("「" + offer6.Name + "」", offer6.Center); Hand.Click(offer6.Center, false, 1, null); eye.Settle(before, 260, 90, 900); Add(o, "选了「" + offer6.Name + "」"); return o; } if (a.Target.Contains("地址") && Regex.IsMatch(a.Text.Trim(), @"^[a-zA-Z]:(\\|$)") && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass") return Carry(new Act { Verb = "open", Target = "文件资源管理器 " + a.Text.Trim(), Text = "", Raw = a.Raw }, before);      /* the address bar of a folder window */ if (day.IsMatch(a.Text)) Shut(); var bare1 = Regex.Match(a.Target.Trim(), @"^(.+?)\s*(?:输入|文本|编辑|下拉|选择)?(?:框|栏)$"); if (bare1.Success && Named(a.Target, 200, false, true) == null) a = new Act { Verb = "fill", Target = bare1.Groups[1].Value.Trim('「', '」', ' '), Text = a.Text, Raw = a.Raw }; var unit = Regex.Match(a.Target.Trim('「', '」', ' '), "^(年|月|周|天|日|小时|分钟|分|秒钟|秒)数$"); if (unit.Success && reader.Read(900).Items.Count(i => (i.Kind == "下拉框" || i.Kind == "输入框") && Key(i.Name) == unit.Groups[1].Value) == 1) a = new Act { Verb = "fill", Target = unit.Groups[1].Value, Text = a.Text, Raw = a.Raw }; if (day.IsMatch(a.Text) && !numbered.IsMatch(a.Target)) { var dates = reader.Read(900).Items.Where(i => i.Kind == "按钮" && (day.IsMatch(Bald(i.Value)) || Regex.IsMatch(i.Name, "日期|date", RegexOptions.IgnoreCase) && !Regex.IsMatch(i.Name, "计算|calculat", RegexOptions.IgnoreCase))).ToList(); if (dates.Count == 1 && Key(dates[0].Name) != Key(a.Target) && Regex.IsMatch(a.Target, "日期|日子|date", RegexOptions.IgnoreCase)) a = new Act { Verb = "fill", Target = dates[0].Name, Text = a.Text, Raw = a.Raw }; } Point p; filling = true; try { p = Place(a.Target, out what); } finally { filling = false; } Guard(what, p); if (aimed == null || aimed.Kind == "画面") Field(p); if (Choose(p, a.Text, before, o)) return o; Into(p); Fillable(); string root = searching.IsMatch(what) && Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass" ? Here() : null; Hand.Press("ctrl+a"); Nap.Fixed(8); Write(a.Text, before, o, true); Seek(a.Text, root, o); return o; }
                 case "type": { var page = Windows.Describe(Native.GetForegroundWindow()); IntPtr on8 = Older.Focus(page.Handle); if (Dated.Is(on8) && day.IsMatch(a.Text)) { Dates8(on8, a.Text, o); return o; } Sure5(page); if (Paints(page)) Framed(o); if (string.Equals(page.App, "notepad", StringComparison.OrdinalIgnoreCase) && !Dialog(page) && relics.Any(r => Shows(page.Title, r)) && Anew(page)) { Add(o, "「" + page.Title.Split(new[] { " - " }, StringSplitOptions.None)[0].TrimStart('*') + "」是程序自己带回来的旧文件，所以先开了一页新的"); before = eye.Now(); } else Renew(page, a.Text, o); string root = null; if (Windows.Describe(Native.GetForegroundWindow()).Class == "CabinetWClass") { var on = reader.Focused(); if (on != null && on.Kind == "输入框" && searching.IsMatch(on.Name)) root = Here(); } string mode = Mode(a.Text); Write(a.Text, mode == null ? before : eye.Now(), o); if (mode != null) Add(o, mode); Seek(a.Text, root, o); return o; }
                 case "key":
                     if (Regex.IsMatch(a.Text, @"\b(?:f12|(?:ctrl|control)\s*\+\s*shift\s*\+\s*[ijc])\b", RegexOptions.IgnoreCase)) Shut8(Windows.Describe(Native.GetForegroundWindow()));
@@ -673,12 +705,20 @@ namespace Yanzi
                         if (front.Class == "CabinetWClass" && k.Equals("ctrl+c", StringComparison.OrdinalIgnoreCase) && moving.IsMatch(Goal) && !copying.IsMatch(Goal)) { var these = Picked(front.Handle); if (these.Count > 0) throw new Miss("目标是移动，复制会把原来的也留在这里。写 move " + string.Join("、", these.Take(8).Select(Path.GetFileName)) + " -> 文件夹名，一步就行"); }
                         if (Hand.Chord(k) == null) throw new Miss("不认识的按键：" + k);
                         if (k.Equals("enter", StringComparison.OrdinalIgnoreCase) || k.Equals("return", StringComparison.OrdinalIgnoreCase)) Enter(front);
-                        string from = k.Length > 4 && !k.StartsWith("ctrl", StringComparison.OrdinalIgnoreCase) ? Address() : null; Hand.PlainLetters(); string into2 = front.Class == "CabinetWClass" && Regex.IsMatch(k, @"^ctrl\+v$", RegexOptions.IgnoreCase) ? Here() : null; var had = into2 == null ? null : new HashSet<string>(Directory.GetFileSystemEntries(into2)); var mid = eye.Latest; if (!(front.Class == "CabinetWClass" && Regex.IsMatch(k, "^alt\\+(enter|return)$", RegexOptions.IgnoreCase) && Picked(front.Handle).Count == 0 && Folder.Properties(front.Handle))) Hand.Press(k); if (front.Class == "CabinetWClass" && k.Equals("f2", StringComparison.OrdinalIgnoreCase)) Add(o, "改名框里只选中了名字，没选扩展名，type 时不要再写扩展名。直接写 rename 旧名 = 新名 更稳");
-                        if (opens.IsMatch(k)) for (long s = Clock.Ms; Clock.Ms - s < 1300; Thread.Sleep(20)) { var w = Windows.Describe(Native.GetForegroundWindow()); if (w.Handle != front.Handle && w.Handle != IntPtr.Zero || w.Title != front.Title) break; }        // a window is on its way; what is typed next belongs in it
+                        string from = k.Length > 4 && !k.StartsWith("ctrl", StringComparison.OrdinalIgnoreCase) ? Address() : null; Hand.PlainLetters(); string into2 = front.Class == "CabinetWClass" && Regex.IsMatch(k, @"^ctrl\+v$", RegexOptions.IgnoreCase) ? Here() : null; var had = into2 == null ? null : new HashSet<string>(Directory.GetFileSystemEntries(into2)); string in9 = null, item9 = null; bool new9 = false, back9 = false;
+                        if (front.Class == "CabinetWClass")
+                        {
+                            new9 = Regex.IsMatch(k, @"^ctrl\+shift\+n$", RegexOptions.IgnoreCase); back9 = Regex.IsMatch(k, @"^(?:alt\+(?:up|left|right)|backspace)$", RegexOptions.IgnoreCase); bool go9 = Regex.IsMatch(k, "^(?:enter|return)$", RegexOptions.IgnoreCase) && stage8 != 3;
+                            if (back9 || go9) { var on9 = reader.Focused(); bool edit9 = on9 != null && on9.Kind == "输入框"; if (edit9) back9 = false; else { in9 = Here(); if (go9 && in9 != null) { var these9 = Picked(front.Handle); if (these9.Count == 1) item9 = Path.GetFileName(these9[0]); else in9 = null; } } }
+                        }
+                        var mid = eye.Before(); if (!(front.Class == "CabinetWClass" && Regex.IsMatch(k, "^alt\\+(enter|return)$", RegexOptions.IgnoreCase) && Picked(front.Handle).Count == 0 && Folder.Properties(front.Handle))) Hand.Press(k); if (front.Class == "CabinetWClass" && k.Equals("f2", StringComparison.OrdinalIgnoreCase)) Add(o, "改名框里只选中了名字，没选扩展名，type 时不要再写扩展名。直接写 rename 旧名 = 新名 更稳");
+                        if (opens.IsMatch(k)) for (long s = Clock.Ms; Clock.Ms - s < 1300; Nap.Till(20)) { var w = Windows.Describe(Native.GetForegroundWindow()); if (w.Handle != front.Handle && w.Handle != IntPtr.Zero || w.Title != front.Title) break; }        // a window is on its way; what is typed next belongs in it
                         eye.Settle(mid, 220, 110, 1500); if (Regex.IsMatch(k, @"^(enter|return|f5|ctrl\+r|alt\+(left|right))$", RegexOptions.IgnoreCase)) Follow(o, from);
+                        if (item9 != null) Arrive8(in9, item9); else if (back9 && in9 != null) { for (long s = Clock.Ms; Clock.Ms - s < 1500 && string.Equals(Here(), in9, StringComparison.OrdinalIgnoreCase); ) Nap.For(30); eye.Rest(80, 900); }
+                        if (new9) { bool box9 = false; for (long s = Clock.Ms; !box9 && Clock.Ms - s < 3500; ) { var on9 = reader.Focused(); box9 = on9 != null && on9.Kind == "输入框"; if (!box9) Nap.Till(25); } if (!box9) { o.Break = true; Add(o, "没有出现给新文件夹起名字的框，看一眼是不是没有建成"); } }       // the name is typed into that box and nowhere else
                         if (had != null)        // a copy keeps its name in another folder and gets a new one in the same
                         {
-                            pasted = new string[0]; for (long s = Clock.Ms; pasted.Length == 0 && Clock.Ms - s < 1500; Thread.Sleep(40)) pasted = Directory.GetFileSystemEntries(into2).Where(x => !had.Contains(x)).Select(Path.GetFileName).ToArray();
+                            pasted = new string[0]; for (long s = Clock.Ms; pasted.Length == 0 && Clock.Ms - s < 1500; Nap.For(40)) pasted = Directory.GetFileSystemEntries(into2).Where(x => !had.Contains(x)).Select(Path.GetFileName).ToArray();
                             Add(o, pasted.Length == 0 ? "文件夹里没有多出文件" : "多了" + string.Join("", pasted.Take(8).Select(x => "「" + x + "」")) + (pasted.Length > 8 ? "等 " + pasted.Length + " 个" : ""));
                         }
                         else if (Regex.IsMatch(k, @"^(ctrl\+v|shift\+insert)$", RegexOptions.IgnoreCase)) { var f = reader.Focused(); string twice = f == null || f.Password ? null : Twice(f.Value); if (twice != null) Add(o, twice); }
@@ -691,15 +731,15 @@ namespace Yanzi
                         Hand.Scroll(a.Text == "down" || a.Text == "left" ? -a.Count : a.Count, a.Text == "left" || a.Text == "right"); if (eye.Settle(before, 250, 120, 900).Cells > 0) return o;
                         if (a.Target.Length == 0)       // the pointer may rest on something that has nothing to scroll, such as the menu at the side
                         {
-                            var r = Windows.Describe(Native.GetForegroundWindow()).Box; if (r.Width > 0) { Hand.Hover(new Point(r.X + r.Width * 3 / 5, r.Y + r.Height * 3 / 5)); Thread.Sleep(60); before = eye.Now(); Hand.Scroll(a.Text == "down" || a.Text == "left" ? -a.Count : a.Count, a.Text == "left" || a.Text == "right"); if (eye.Settle(before, 250, 120, 900).Cells > 0) return o; }
+                            var r = Windows.Describe(Native.GetForegroundWindow()).Box; if (r.Width > 0) { Hand.Hover(new Point(r.X + r.Width * 3 / 5, r.Y + r.Height * 3 / 5)); Nap.Fixed(60); before = eye.Now(); Hand.Scroll(a.Text == "down" || a.Text == "left" ? -a.Count : a.Count, a.Text == "left" || a.Text == "right"); if (eye.Settle(before, 250, 120, 900).Cells > 0) return o; }
                         }
                         Add(o, "没有滚动，可能到头了"); return o;
                     }
                 case "wait":
-                    if (a.Target.Length == 0) { Thread.Sleep(Math.Min(a.Count, 10000)); return o; }
-                    { long began = Clock.Ms; IntPtr self = Native.GetForegroundWindow(); string words = Key(a.Target); var at9 = Windows.Describe(self); bool web = Web(at9), again9 = vain9 == self && vainAs9 == at9.Title; if (Appears(a.Target, again9 ? 6000 : web ? 25000 : 15000, web ? 2200 : 1300, new HashSet<IntPtr>(Windows.All().Where(w => w.Handle != self && Key(w.Title).Contains(words)).Select(w => w.Handle)))) Add(o, akin != null ? "看到了（界面上叫「" + akin + "」）" : "看到了"); else { o.Break = true; var behind = Windows.All().FirstOrDefault(w => w.Handle != Native.GetForegroundWindow() && words.Length > 1 && Key(w.Title).Contains(words)); if (behind != null) { Add(o, "「" + Yanzi.Scene.Cut(behind.Title, 60) + "」本来就开着，在别的窗口后面，没有新的出现。要用它就写 switch " + a.Target); return o; } vain9 = self; vainAs9 = Windows.Describe(self).Title; Add(o, "等了 " + (Clock.Ms - began + 500) / 1000 + " 秒，没有出现「" + a.Target + "」，前台是「" + Yanzi.Scene.Cut(vainAs9, 40) + "」，" + (excuse != null ? excuse + "，再等多半也没有。换条路更快，比如直接 open 那一页的网址" : "窗口里也没有新的内容")); } }
+                    if (a.Target.Length == 0) { Nap.For(Math.Min(a.Count, 10000)); return o; }
+                    { long began = Clock.Ms; IntPtr self = Native.GetForegroundWindow(); string words = Key(a.Target); var at9 = Windows.Describe(self); bool web = Web(at9), again9 = vain9 == self && vainAs9 == at9.Title; if (Appears(a.Target, again9 ? 6000 : web ? 25000 : 15000, web ? 2200 : 1300, new HashSet<IntPtr>(Windows.All().Where(w => w.Handle != self && Key(w.Title).Contains(words)).Select(w => w.Handle)))) Add(o, akin != null ? "看到了（界面上叫「" + akin + "」）" : "看到了"); else if (spared8) Add(o, "不等了，下一步已经清楚"); else { o.Break = true; var behind = Windows.All().FirstOrDefault(w => w.Handle != Native.GetForegroundWindow() && words.Length > 1 && Key(w.Title).Contains(words)); if (behind != null) { Add(o, "「" + Yanzi.Scene.Cut(behind.Title, 60) + "」本来就开着，在别的窗口后面，没有新的出现。要用它就写 switch " + a.Target); return o; } vain9 = self; vainAs9 = Windows.Describe(self).Title; Add(o, "等了 " + (Clock.Ms - began + 500) / 1000 + " 秒，没有出现「" + a.Target + "」，前台是「" + Yanzi.Scene.Cut(vainAs9, 40) + "」，" + (excuse != null ? excuse + "，再等多半也没有。换条路更快，比如直接 open 那一页的网址" : "窗口里也没有新的内容")); } }
                     return o;
-                case "glean": Glean(a, o); return o; case "compose": Compose(a, o); return o;
+                case "glean": eye.Rest(130, 700); Glean(a, o); return o; case "compose": Compose(a, o); return o;
                 case "note":
                     {
                         var odd = Free ? new List<string>() : Unseen(a.Text, true); foreach (var v in odd) if (Reads != null && !Reads(v)) throw new Miss("画面里没有「" + v + "」，不能记。要算的写 calc，要查的先去能看到它的窗口") { Made = true };
@@ -732,7 +772,7 @@ namespace Yanzi
                 string path = file.Groups[1].Value; if (!File.Exists(path)) throw new Miss("没有这个文件：" + path); if ((office9.IsMatch(path) || sheet9.IsMatch(path)) && Paper9(path, name, file.Groups[2].Value.Trim(), o)) return; if (!files.ContainsKey(path) || Windows.Describe(Native.GetForegroundWindow()).Title.IndexOf(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) < 0) { var got = Carry(new Act { Verb = "open", Target = (texts.IsMatch(path) ? "记事本 " : "") + path, Text = "", Raw = "open " + path }, eye.Now()); if (got.Note.Length > 0) Add(o, got.Note); if (!got.Ok) throw new Miss(got.Note); } want = file.Groups[2].Value.Trim(); if (Regex.IsMatch(want, "^(全文|全部|内容|全部内容|整篇|所有内容)$")) want = "";
             }
             var front = Windows.Describe(Native.GetForegroundWindow()); Ours(front); var under = Beneath(front); if (under.Handle != front.Handle && Windows.Raise(under.Handle)) front = under; if (!Loaded(8000)) Add(o, "网页还没加载完"); if (most > 1 && Web(front)) { Front1(o); front = Windows.Describe(front.Handle); } unread = null; if (want.Length > 0) sheets.Got.Clear(); string from = Regex.Replace(front.Title, @"\s+-\s+(Notepad|记事本|.*Edge|Google Chrome)$", "").TrimStart('*'), note; int total = 0, pages = 0, there = 0; bool list = false;
-            if (Web(front) && Clock.Ms - came < 60000) while (Clock.Ms - reader.WokenAt < 260) Thread.Sleep(20); if (Web(front)) for (; Clock.Ms - came < 2500; Thread.Sleep(150)) { string first = reader.Whole(2000); if (first != null && first.Trim().Length >= 800) break; }       // on a page that has only just come, a long table can follow a second after the rest
+            if (Web(front) && Clock.Ms - came < 60000) while (Clock.Ms - reader.WokenAt < 260) Nap.For(20); if (Web(front)) for (; Clock.Ms - came < 2500; Nap.For(150)) { string first = reader.Whole(2000); if (first != null && first.Trim().Length >= 800) break; }       // on a page that has only just come, a long table can follow a second after the rest
             string folder = front.Class == "CabinetWClass" ? Here() : null; var grids = (folder != null ? new List<List<string[]>> { sheets.Shelf9(folder) } : reader.Grids()).OrderByDescending(g => g.Count).ToList(); if (folder != null && grids[0].Count == 1) { note = "「" + from + "」是空文件夹"; Notes.Add(note); Add(o, "这个文件夹是空的"); return; }
             if (grids.Count > 0)
             {
@@ -741,8 +781,8 @@ namespace Yanzi
                 {
                     var g = grids.Count == 0 ? null : grids[0]; string now = g == null ? "" : string.Join("\n", g.Select(r => string.Join("\t", r))); if (g != null && now != last) { sheets.Add(from, g, false, out total, folder != null); pages++; full9 = Math.Max(full9, g.Count); last = now; if (g is Grid && ((Grid)g).There != 0) there = pages == 1 ? ((Grid)g).There : -1; }
                     string at9 = Web(front) ? Address() : null; if (pages >= most && !(most == 1 && every.IsMatch(want)) || !reader.Next()) break; bool turned = false, came9 = false; long since9 = 0;
-                    for (long t = Clock.Ms; !turned && Clock.Ms - t < 6000; ) { Thread.Sleep(60); grids = reader.Grids().OrderByDescending(x => x.Count).ToList(); turned = grids.Count > 0 && string.Join("\n", grids[0].Select(r => string.Join("\t", r))) != last; if (turned || at9 == null || again9 >= 2) continue; if (!came9) { string to9 = Address(); if (to9 != null && to9 != at9) { came9 = true; since9 = Clock.Ms; } } else if (Clock.Ms - since9 > 900 && grids.Count > 0 && Loaded(1500)) break; }
-                    for (long t = Clock.Ms, calm9 = t; turned && at9 != null && Clock.Ms - t < 9000; Thread.Sleep(90))       // a long table comes piece by piece, and one that is shorter than those before it may not be all there yet
+                    for (long t = Clock.Ms; !turned && Clock.Ms - t < 6000; ) { Nap.For(60); grids = reader.Grids().OrderByDescending(x => x.Count).ToList(); turned = grids.Count > 0 && string.Join("\n", grids[0].Select(r => string.Join("\t", r))) != last; if (turned || at9 == null || again9 >= 2) continue; if (!came9) { string to9 = Address(); if (to9 != null && to9 != at9) { came9 = true; since9 = Clock.Ms; } } else if (Clock.Ms - since9 > 900 && grids.Count > 0 && Loaded(1500)) break; }
+                    for (long t = Clock.Ms, calm9 = t; turned && at9 != null && Clock.Ms - t < 9000; Nap.For(90))       // a long table comes piece by piece, and one that is shorter than those before it may not be all there yet
                     {
                         Loaded(3000); var more9 = reader.Grids().OrderByDescending(x => x.Count).ToList(); int was9 = grids.Count == 0 ? 0 : grids[0].Count, is9 = more9.Count == 0 ? 0 : more9[0].Count; if (is9 > 0) grids = more9; if (is9 != was9) { calm9 = Clock.Ms; continue; }
                         if (is9 >= full9 || Clock.Ms - calm9 > 1800) break;
@@ -782,9 +822,9 @@ namespace Yanzi
             int f; var leaves = new List<string> { first.Length < 200000 ? reader.Full(first, out f) : first }; string last = first; stuck = false; long s = Clock.Ms; int twice9 = 0;
             while (leaves.Count < Math.Min(most, 30))
             {
-                if (Clock.Ms - s > 45000) { stuck = true; break; } string at9 = Address(); if (!reader.Next()) break; string next = null, before = null; long since9 = 0; Thread.Sleep(120);
-                for (long t = Clock.Ms; next == null && Clock.Ms - t < 9000; Thread.Sleep(90)) { string now = reader.Whole(1500000); if (now == null || now.Trim().Length < 2 || now == last) { before = null; if (now == last && at9 != null && twice9 < 2) { if (since9 == 0) { string to9 = Address(); if (to9 != null && to9 != at9) since9 = Clock.Ms; } else if (Clock.Ms - since9 > 900 && Loaded(1500)) { twice9++; since9 = 0; at9 = Address(); if (!reader.Next()) break; t = Clock.Ms; } } continue; } if (now == before && Loaded(1500)) next = reader.Whole(1500000); before = now; }
-                if (next == null) { stuck = true; break; } for (long t = Clock.Ms, t9 = t; next.Length < leaves.Max(x => x.Length) * 7 / 10 && Clock.Ms - t < 1500 && Clock.Ms - t9 < 8000; ) { Thread.Sleep(150); string more9 = reader.Whole(1500000); if (more9 != null && more9.Length > next.Length) { next = more9; t = Clock.Ms; } }       // much shorter than the pages before: perhaps not all there yet
+                if (Clock.Ms - s > 45000) { stuck = true; break; } string at9 = Address(); if (!reader.Next()) break; string next = null, before = null; long since9 = 0; Nap.Fixed(120);
+                for (long t = Clock.Ms; next == null && Clock.Ms - t < 9000; Nap.For(90)) { string now = reader.Whole(1500000); if (now == null || now.Trim().Length < 2 || now == last) { before = null; if (now == last && at9 != null && twice9 < 2) { if (since9 == 0) { string to9 = Address(); if (to9 != null && to9 != at9) since9 = Clock.Ms; } else if (Clock.Ms - since9 > 900 && Loaded(1500)) { twice9++; since9 = 0; at9 = Address(); if (!reader.Next()) break; t = Clock.Ms; } } continue; } if (now == before && Loaded(1500)) next = reader.Whole(1500000); before = now; }
+                if (next == null) { stuck = true; break; } for (long t = Clock.Ms, t9 = t; next.Length < leaves.Max(x => x.Length) * 7 / 10 && Clock.Ms - t < 1500 && Clock.Ms - t9 < 8000; ) { Nap.For(150); string more9 = reader.Whole(1500000); if (more9 != null && more9.Length > next.Length) { next = more9; t = Clock.Ms; } }       // much shorter than the pages before: perhaps not all there yet
                 last = next; leaves.Add(next.Length < 200000 ? reader.Full(next, out f) : next);
             }
             read1 = leaves.Count; return string.Join("\n", leaves);
@@ -839,9 +879,9 @@ namespace Yanzi
             var m = paged1.Match(Address() ?? ""); int at, n = 0; if (!m.Success || !int.TryParse(m.Groups[1].Value, out at)) return;
             for (; at > 1 && at <= 40; at--)
             {
-                string was = reader.Whole(1500000), before = null; bool back1 = false; for (long t = Clock.Ms; !(back1 = reader.Back()) && n > 0 && Clock.Ms - t < 2500; ) Thread.Sleep(200); if (!back1) break; n++; bool came1 = false; Thread.Sleep(120); for (long t = Clock.Ms; !came1 && Clock.Ms - t < 9000; Thread.Sleep(90)) { string now = reader.Whole(1500000); if (now == null || now.Trim().Length < 2 || now == was) { before = null; continue; } came1 = now == before && Loaded(1500); before = now; } if (!came1) break;
+                string was = reader.Whole(1500000), before = null; bool back1 = false; for (long t = Clock.Ms; !(back1 = reader.Back()) && n > 0 && Clock.Ms - t < 2500; ) Nap.For(200); if (!back1) break; n++; bool came1 = false; Nap.Fixed(120); for (long t = Clock.Ms; !came1 && Clock.Ms - t < 9000; Nap.For(90)) { string now = reader.Whole(1500000); if (now == null || now.Trim().Length < 2 || now == was) { before = null; continue; } came1 = now == before && Loaded(1500); before = now; } if (!came1) break;
             }
-            string here1 = null; int on1 = 1; for (long t = Clock.Ms; ; Thread.Sleep(150)) { here1 = Address() ?? ""; m = paged1.Match(here1); on1 = m.Success ? int.Parse(m.Groups[1].Value) : 1; if (on1 <= 1 || Clock.Ms - t > 1500) break; }
+            string here1 = null; int on1 = 1; for (long t = Clock.Ms; ; Nap.For(150)) { here1 = Address() ?? ""; m = paged1.Match(here1); on1 = m.Success ? int.Parse(m.Groups[1].Value) : 1; if (on1 <= 1 || Clock.Ms - t > 1500) break; }
             if (on1 > 1 && (n > 0 || reader.Goes())) throw new Miss("要从第 1 页读起，可是现在停在第 " + on1 + " 页，没能翻回去。先 open Edge " + here1.Substring(0, m.Groups[1].Index) + "1" + here1.Substring(m.Groups[1].Index + m.Groups[1].Length) + "，再 read");       // reading on from here would pass for the first pages
             if (n > 0) Add(o, "先翻回到第 1 页");
         }
@@ -891,7 +931,7 @@ namespace Yanzi
 
         static readonly Regex headline = new Regex(@"^(?:(?:这个|该)?(?:网页|页面|正文|文章|页)?(?:上|里|中)?的?)(?:大标题|主标题|一级标题|标题文字|H1)(?:的?(?:文字|内容|文本))?$", RegexOptions.IgnoreCase);
 
-        static readonly Regex converted = new Regex(@"^(?:转换自|转换成|转换为|Convert(?:s)? from|Converts? into)\s+(?<v>-?[\d.,]+(?:E[+-]?\d+)?)\s+(?<u>\S.*)$", RegexOptions.IgnoreCase);
+        static readonly Regex converted = new Regex(@"^(?:(?:转换自|转换成|转换为|Convert(?:s)? from|Converts? into)\s+(?<v>-?[\d.,]+(?:E[+-]?\d+)?)\s+(?<u>\S.*)|从\s*(?<v>-?[\d.,]+(?:E[+-]?\d+)?)\s*(?<u>\S.*?)\s*转换)$", RegexOptions.IgnoreCase);
 
         /// <summary>What the programmer view of the calculator shows for each base: 十六进制 4 E886.</summary>
         static readonly Regex bases = new Regex(@"^(十六进制|十进制|八进制|二进制|HEX|DEC|OCT|BIN)\s+([0-9A-F](?:[0-9A-F ,]*[0-9A-F])?)$", RegexOptions.IgnoreCase);
@@ -911,7 +951,7 @@ namespace Yanzi
         static bool Headed(string name)
         {
             IntPtr w = Native.GetForegroundWindow(); bool console = Windows.Describe(w).App == "mmc";       // there the list comes a moment after its place in the tree was chosen
-            for (long t = Clock.Ms; ; Thread.Sleep(90)) { var heads = Rows.Heads(w); if (heads.Any(h => Key(h) == Key(name))) return true; if (heads.Count > 0 || !console && Rows.In(w, true).Count == 0 || Clock.Ms - t > 2000) return false; }
+            for (long t = Clock.Ms; ; Nap.For(90)) { var heads = Rows.Heads(w); if (heads.Any(h => Key(h) == Key(name))) return true; if (heads.Count > 0 || !console && Rows.In(w, true).Count == 0 || Clock.Ms - t > 2000) return false; }
         }
 
         /// <summary>What was asked for is not the name of anything but stands in a cell: says in which row and under which heading, and keeps it.</summary>
@@ -984,23 +1024,31 @@ namespace Yanzi
         /// <summary>A calendar that already hangs open would only be closed by the next press on its field. Puts it away first.</summary>
         void Shut()
         {
-            Func<bool> open = () => reader.Read(900).Items.Any(i => i.Kind == "按钮" && Months(i.Name) >= 0); if (!open()) return; Hand.Press("esc"); for (long t = Clock.Ms; Clock.Ms - t < 900 && open(); ) Thread.Sleep(40); eye.Settle(eye.Latest, 90, 80, 500);
+            Func<bool> open = () => reader.Read(900).Items.Any(i => i.Kind == "按钮" && Months(i.Name) >= 0); if (!open()) return; Hand.Press("esc"); for (long t = Clock.Ms; Clock.Ms - t < 900 && open(); ) Nap.Till(40); eye.Settle(eye.Latest, 90, 80, 500);
         }
 
         bool Calendar(Point p, Item it, int year, int month, int date, Outcome o)
         {
-            if (it != null) Hand.Click(p, false, 1, null); List<Item> seen = null; Item head = null; int want = year * 12 + month - 1;
-            Action look = () => { seen = reader.Read(900).Items; head = seen.FirstOrDefault(i => i.Kind == "按钮" && Months(i.Name) >= 0); }; for (long t = Clock.Ms; head == null && Clock.Ms - t < 1800; Thread.Sleep(40)) look(); if (head == null) return false;
+            if (it != null) Hand.Click(p, false, 1, null); List<Item> seen = null; Item head = null; int want = year * 12 + month - 1; bool again8 = false;
+            Action look = () => { seen = reader.Read(900).Items; head = seen.FirstOrDefault(i => i.Kind == "按钮" && Months(i.Name) >= 0); }; Func<bool> there = () =>       // it comes with a movement. A press that is too early goes past it, into whatever lies behind
+            {
+                for (long t = Clock.Ms; head == null && Clock.Ms - t < 1800; Nap.Till(40)) look(); if (head == null) return false;
+                for (long t = Clock.Ms; Clock.Ms - t < 1200; ) { var was = head.Box; eye.Rest(60, 400); look(); if (head == null) return false; if (head.Box == was) break; } return true;
+            };
+            Action<Point> mine = q => { uint a, f, h; Native.GetWindowThreadProcessId(Top(q), out a); Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out f); Native.GetWindowThreadProcessId(head.Window, out h); if (a != f && a != h) Ours(Windows.Describe(Top(q))); };
+            if (!there()) return false;
             for (int tries = 0; tries < 4 && Months(head.Name) != want; tries++)
             {
                 int far = want - Months(head.Name); if (Math.Abs(far) > 240) { Hand.Press("esc"); throw new Miss("日历离 " + year + " 年太远，要一步步来"); }
                 var turn = seen.Where(i => i.Kind == "按钮" && i != head && Math.Abs(i.Center.Y - head.Center.Y) < head.Box.Height && i.Box.X > head.Box.X).OrderBy(i => i.Box.X).ToList(); if (turn.Count < 2) return false; var go = far < 0 ? turn[0] : turn[1];
-                for (int k = 0; k < Math.Abs(far); k++) { Hand.Click(go.Center, false, 1, null); Thread.Sleep(40); } eye.Settle(eye.Latest, 250, 160, 1600); look(); if (head == null) return false;
+                mine(go.Center); IntPtr on = Top(go.Center); int had = Months(head.Name); Hand.Click(go.Center, false, 1, null); for (long u = Clock.Ms; head != null && Months(head.Name) == had && Clock.Ms - u < 700; Nap.Till(30)) look();       // the first press shows whether it does what it should
+                if (head == null) { if (it == null || again8) return false; again8 = true; Hand.Click(p, false, 1, null); if (!there()) return false; continue; }
+                if (Months(head.Name) != had) for (int k = 1; k < Math.Abs(far) && Top(go.Center) == on; k++) { Hand.Click(go.Center, false, 1, null); Nap.Fixed(40); } eye.Settle(eye.Latest, 250, 160, 1600); look(); if (head == null) return false;
             }
             if (Months(head.Name) != want) { Hand.Press("esc"); throw new Miss("日历没有翻到 " + year + " 年 " + month + " 月，停在 " + Bald(head.Name)); }
             var days = seen.Where(i => i.Kind != "文字" && Regex.IsMatch(Bald(i.Name), @"^([1-9]|[12]\d|3[01])$") && i.Box.Y >= head.Box.Bottom - 4 && i.Window == head.Window).GroupBy(i => i.Kind).OrderByDescending(g => g.Count()).Take(1).SelectMany(g => g).OrderBy(i => (i.Center.Y + 8) / 20).ThenBy(i => i.Box.X).ToList(); int first = days.FindIndex(i => Bald(i.Name) == "1"), at = first + date - 1; if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("days: " + string.Join(" ", days.Select(i => Bald(i.Name) + "@" + i.Center.X + "," + i.Center.Y)) + " head " + head.Name);
             if (first < 0 || at >= days.Count || Bald(days[at].Name) != date.ToString()) { Hand.Press("esc"); throw new Miss("日历里没有找到 " + date + " 日"); }
-            var mid = eye.Now(); Hand.Click(days[at].Center, false, 1, null); eye.Settle(mid, 300, 130, 1200); if (it == null) { Add(o, "在日历里选了 " + year + "-" + month + "-" + date); return true; } var now = reader.Read(900).Items.FirstOrDefault(i => i.Kind == it.Kind && i.Name == it.Name && Math.Abs(i.Box.Y - it.Box.Y) < 30); var got = now == null ? null : day.Match(Bald(now.Value));
+            mine(days[at].Center); var mid = eye.Now(); Hand.Click(days[at].Center, false, 1, null); eye.Settle(mid, 300, 130, 1200); if (it == null) { Add(o, "在日历里选了 " + year + "-" + month + "-" + date); return true; } var now = reader.Read(900).Items.FirstOrDefault(i => i.Kind == it.Kind && i.Name == it.Name && Math.Abs(i.Box.Y - it.Box.Y) < 30); var got = now == null ? null : day.Match(Bald(now.Value));
             if (got != null && got.Success && (int.Parse(got.Groups[1].Value) != year || int.Parse(got.Groups[2].Value) != month || int.Parse(got.Groups[3].Value) != date)) throw new Miss("「" + it.Name + "」现在是 " + Bald(now.Value) + "，没有选对"); Add(o, now != null && now.Value.Length > 0 ? "现在是 " + Bald(now.Value) : "选了 " + year + "-" + month + "-" + date); return true;
         }
 
@@ -1030,7 +1078,7 @@ namespace Yanzi
                 var want = new[] { d.Groups[1].Value, d.Groups[2].Value.PadLeft(2, '0'), d.Groups[3].Value.PadLeft(2, '0') }; var names = new[] { "年|Year", "月|Month", "日|Day" }; string got = "";
                 for (int tries = 0; tries < 2; tries++)
                 {
-                    for (int k = 0; k < 3; k++) { var f = parts.FirstOrDefault(i => Regex.IsMatch(i.Name, "^(" + names[k] + ")", RegexOptions.IgnoreCase)); if (f == null) return false; Hand.Click(f.Center, false, 1, null); Thread.Sleep(50); Hand.Type(want[k]); Thread.Sleep(50); }
+                    for (int k = 0; k < 3; k++) { var f = parts.FirstOrDefault(i => Regex.IsMatch(i.Name, "^(" + names[k] + ")", RegexOptions.IgnoreCase)); if (f == null) return false; Hand.Click(f.Center, false, 1, null); Nap.Fixed(50); Hand.Type(want[k]); Nap.Fixed(50); }
                     eye.Settle(before, 200, 90, 700); parts = reader.Read(1200).Items.Where(i => i.Kind == "数字框" && box.Contains(i.Center)).ToList(); got = string.Join("-", names.Select(n => parts.Where(i => Regex.IsMatch(i.Name, "^(" + n + ")", RegexOptions.IgnoreCase)).Select(i => i.Value.PadLeft(2, '0')).FirstOrDefault() ?? "?")); if (got == string.Join("-", want)) break;
                 }
                 Add(o, "现在是 " + got); return true;
@@ -1050,12 +1098,12 @@ namespace Yanzi
             Hand.Click(p, false, 1, null); eye.Settle(before, 350, 120, 1200);
             for (int opens = 0; opens < 2 && pick == null && offers.Count == 0; opens++)
             {
-                if (opens > 0) { if (free()) break; Hand.Click(p, false, 1, null); eye.Settle(eye.Latest, 350, 120, 1200); } string last = null;       // it was open already, and the click has shut it
-                for (long t = Clock.Ms; pick == null && Clock.Ms - t < (figures() ? 150 : 1500); Thread.Sleep(60)) { offers = look(); pick = offers.FirstOrDefault(i => Key(i.Name) == want); string all = string.Join("|", offers.Select(i => i.Name + i.Box.Y)); if (pick != null || !figure && all == last && offers.Any(i => Key(i.Name).Contains(want))) break; last = all; }
+                if (opens > 0) { if (free()) break; Hand.Click(p, false, 1, null); eye.Settle(eye.Latest, 350, 120, 1200); } string last = null; int same8 = 0;       // it was open already, and the click has shut it
+                for (long t = Clock.Ms; pick == null && Clock.Ms - t < (figures() ? 150 : 1500); Nap.Till(60)) { offers = look(); pick = offers.FirstOrDefault(i => Key(i.Name) == want); string all = string.Join("|", offers.Select(i => i.Name + i.Box.Y)); same8 = all == last && all.Length > 0 ? same8 + 1 : 0; if (pick != null || !figure && all == last && offers.Any(i => Key(i.Name).Contains(want)) || same8 >= 4 && Clock.Ms - eye.MovedAt > 250) break; last = all; }
             }
             if (pick == null && figures())
             {
-                Hand.PlainLetters(); Hand.Type(text.Trim()); Thread.Sleep(150); Hand.Press("enter"); eye.Settle(eye.Latest, 260, 110, 1000); string now = ""; for (long t = Clock.Ms; Clock.Ms - t < 900 && now != want; Thread.Sleep(60)) now = Key(Shows8(it));
+                Hand.PlainLetters(); Hand.Type(text.Trim()); Nap.Fixed(150); Hand.Press("enter"); eye.Settle(eye.Latest, 260, 110, 1000); string now = ""; for (long t = Clock.Ms; Clock.Ms - t < 900 && now != want; Nap.Till(60)) now = Key(Shows8(it));
                 if (now == want) { Add(o, "选了「" + text.Trim() + "」"); return true; } throw new Miss("「" + it.Name + "」没有选到「" + text.Trim() + "」，现在是「" + now + "」");
             }
             if (pick == null && free()) return false;
@@ -1064,8 +1112,8 @@ namespace Yanzi
             string got = "", name = pick.Name;
             for (int tries = 0; tries < 2 && pick != null; tries++)
             {
-                for (long t = Clock.Ms; Clock.Ms - t < 500; Thread.Sleep(30)) { var again = look().FirstOrDefault(i => i.Kind == pick.Kind && i.Name == name); if (again == null) break; bool still = Math.Abs(again.Box.Y - pick.Box.Y) < 2; pick = again; if (still) break; }       // a list that is still unfolding: the click would hit the entry beside it
-                Hand.Click(pick.Center, false, 1, null); eye.Settle(eye.Latest, 300, 110, 1200); for (int looks = 0; looks < 8; looks++) { got = Shows8(it); if (got.Length == 0 && looks > 0 || Key(got) == Key(name)) break; Thread.Sleep(70); }
+                for (long t = Clock.Ms; Clock.Ms - t < 500; Nap.For(30)) { var again = look().FirstOrDefault(i => i.Kind == pick.Kind && i.Name == name); if (again == null) break; bool still = Math.Abs(again.Box.Y - pick.Box.Y) < 2; pick = again; if (still) break; }       // a list that is still unfolding: the click would hit the entry beside it
+                Hand.Click(pick.Center, false, 1, null); eye.Settle(eye.Latest, 300, 110, 1200); for (int looks = 0; looks < 8; looks++) { got = Shows8(it); if (got.Length == 0 && looks > 0 || Key(got) == Key(name)) break; Nap.For(70); }
                 if (got.Length == 0 || Key(got) == Key(name) || Key(got) != Key(was) && !offers.Any(i => Key(i.Name) == Key(got))) { Add(o, "选了「" + name + "」"); return true; }
                 if (tries == 0) { Hand.Click(p, false, 1, null); eye.Settle(eye.Latest, 350, 120, 1200); pick = Wheel8(look, offers, Key(name)); }
             }
@@ -1107,46 +1155,55 @@ namespace Yanzi
         static readonly Regex opens = new Regex(@"^(ctrl\+(s|o|p|n|shift\+s)|f12|alt\+f4|ctrl\+w)$", RegexOptions.IgnoreCase);
 
         /// <summary>The field the caret is in, once there is one to write in.</summary>
-        Item Edits(int ms) { for (long t = Clock.Ms; Clock.Ms - t < ms; Thread.Sleep(40)) { var f = reader.Focused(); if (f != null && f.Kind == "输入框") return f; } return null; }
+        Item Edits(int ms) { for (long t = Clock.Ms; Clock.Ms - t < ms; Nap.Till(40)) { var f = reader.Focused(); if (f != null && f.Kind == "输入框") return f; } return null; }
 
         static bool Dialog(Win w) { return w.Class == "#32770"; }
         bool Done9(string target, Outcome o) { if (stored9 == 0 || Clock.Ms - stored9 > 20000 || !Storing9(target) || Dialog(Windows.Describe(Native.GetForegroundWindow()))) return false; stored9 = 0; Add(o, "刚才填好路径时已经存好了，不用再点"); return true; }
 
         /// <summary>The whole way through "save as", and a look at the disk to see that the file is really there.</summary>
         /// <summary>Saves what is in front. What stood in that file before is kept for the way back.</summary>
+        static readonly Regex tail8 = new Regex("末尾|结尾|空行|空白行|换行|回车|trailing|blank line|newline", RegexOptions.IgnoreCase);
+        /// <summary>Most files end with a line break, and what is typed over the whole of them does not. Nobody has asked for it to go, so it goes back before the file is saved.</summary>
+        void Tail8(string path, Win front)
+        {
+            if (tail8.IsMatch(Goal) || !Regex.IsMatch(path, @"\.(?:txt|csv|tsv|log|md|ini|conf|cfg|srt)$", RegexOptions.IgnoreCase) || Size(path) > 200000) return; var b = Bytes(path); if (b == null || b.Length < 4 || b[b.Length - 1] != 10) return; string old = Decoded(b);
+            string now = SaveAs.All(front.Handle); if (string.IsNullOrEmpty(now) || now.EndsWith("\n", StringComparison.Ordinal) || now.EndsWith("\r", StringComparison.Ordinal)) return;
+            var was = old.Replace("\r\n", "\n").Split('\n').Where(x => x.Trim().Length > 0).ToList(); if (was.Count < 2) return; var have = new HashSet<string>(now.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')); if (was.Count(have.Contains) * 2 < was.Count) return; Hand.Press("ctrl+end"); Hand.Press("enter"); Nap.For(20);
+        }
+
         void Save(string path, Outcome o) { string full = Environment.ExpandEnvironmentVariables(path.Trim()); Undo.Keep(full); bool was = File.Exists(full); try { Save8(path, o); } finally { if (File.Exists(full)) { Undo.Made(full); } } }
         void Save8(string path, Outcome o)
         {
             path = Environment.ExpandEnvironmentVariables(path.Trim()); if (!Regex.IsMatch(path, @"^[a-zA-Z]:\\|^\\\\")) throw new Miss("save 后面要写完整路径，比如 C:\\目录\\文件.txt"); string folder = Path.GetDirectoryName(path); if (!Directory.Exists(folder) && !Founded(folder, o)) throw new Miss("没有这个文件夹：" + folder);
             var front = Windows.Describe(Native.GetForegroundWindow()); Ours(front); if (front.App == "explorer" && !Dialog(front)) throw new Miss("这是文件夹窗口，没有「另存为」。要压缩：right 那个文件夹，再 click 「压缩到...」或「压缩为 ZIP 文件」"); if (Regex.IsMatch(path, @"\.(txt|csv|tsv|md|log|json|ini)$", RegexOptions.IgnoreCase) && (string.Equals(front.App, "mspaint", StringComparison.OrdinalIgnoreCase) || !Dialog(front) && Web(front))) throw new Miss((Web(front) ? "前台是网页" : "前台是画图") + "，从这里存出来的不是文字，没有存。先 open 记事本，再 type 要写的内容（取到的写 {名字}），再 save " + path); if (Regex.IsMatch(path, @"\.(?:xlsx|docx|pdf)$", RegexOptions.IgnoreCase) && !Dialog(front) && string.Equals(front.App, "notepad", StringComparison.OrdinalIgnoreCase)) { string page9 = SaveAs.All(front.Handle); if (!string.IsNullOrWhiteSpace(page9)) { Add(o, Store9(path, page9) + "，是真的 " + Path.GetExtension(path).TrimStart('.') + " 文件"); return; } } /* words under the name of a table are no table */ if (!Dialog(front)) Unchanged(front); DateTime began = DateTime.UtcNow.AddSeconds(-1); bool was = File.Exists(path); var owner = front; var laps = new List<long> { Clock.Ms };
-            bool itself = was && front.Title.IndexOf(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase) >= 0 && files.Keys.Concat(made).Where(f => string.Equals(Path.GetFileName(f), Path.GetFileName(path), StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty("").All(f => string.Equals(f, path, StringComparison.OrdinalIgnoreCase));       // two files in two folders can have the same name
+            bool itself = was && Itself8(path, front); if (was && !Dialog(front) && (itself || string.Equals(front.App, "notepad", StringComparison.OrdinalIgnoreCase))) Tail8(path, front);
             if (!Dialog(front) && (itself || Surely5(front)) && string.Equals(path, blank, StringComparison.OrdinalIgnoreCase) && Size(path) == 0)       // Notepad was opened with this very file, so it has its name already
             {
-                Hand.PlainLetters(); Hand.Press("ctrl+s"); for (long t = Clock.Ms; Clock.Ms - t < 2000 && !(Size(path) > 0 && Closed(path)); ) Thread.Sleep(15); if (Size(path) > 0) { blank = null; Respelt9(path); papers.Remove(path); papers.Add(path); Add(o, "已保存，磁盘上有了 " + path + "，" + Inside(path)); return; } front = Windows.Describe(Native.GetForegroundWindow());
+                Hand.PlainLetters(); Hand.Press("ctrl+s"); for (long t = Clock.Ms; Clock.Ms - t < 2000 && !(Size(path) > 0 && Closed(path)); ) Nap.For(15); if (Size(path) > 0) { blank = null; Respelt9(path); papers.Remove(path); papers.Add(path); Add(o, "已保存，磁盘上有了 " + path + "，" + Inside(path)); return; } front = Windows.Describe(Native.GetForegroundWindow());
             }
-            if (!Dialog(front) && itself) { Hand.PlainLetters(); Hand.Press("ctrl+s"); for (int i = 0; i < 30 && File.GetLastWriteTimeUtc(path) < began; i++) Thread.Sleep(50); if (File.GetLastWriteTimeUtc(path) >= began) { papers.Remove(path); papers.Add(path); Add(o, "已保存，" + Inside(path)); return; } front = Windows.Describe(Native.GetForegroundWindow()); }
+            if (!Dialog(front) && itself) { Hand.PlainLetters(); Hand.Press("ctrl+s"); for (long t = Clock.Ms; Clock.Ms - t < 1500 && File.GetLastWriteTimeUtc(path) < began; ) Nap.For(12); if (File.GetLastWriteTimeUtc(path) >= began) { papers.Remove(path); papers.Add(path); Add(o, "已保存，" + Inside(path)); return; } front = Windows.Describe(Native.GetForegroundWindow()); }
             // ctrl+s writes a document that has a name back over its own file. That is only right for one without a name; any other goes through "save as", which leaves the original alone.
             if (Paints(front)) Ink(); bool nameless = Regex.IsMatch(front.Title, "无标题|未命名|未标题|untitled", RegexOptions.IgnoreCase) || string.Equals(front.App, "notepad", StringComparison.OrdinalIgnoreCase) && !Regex.IsMatch(front.Title, @"\.\w{1,5}( - |$)");
             if (!Dialog(front))
                 foreach (var k in front.App == "mspaint" || Regex.IsMatch(front.App, "^(winword|excel|powerpnt|wps|et|wpp)$", RegexOptions.IgnoreCase) ? new[] { "f12", "ctrl+shift+s" } : nameless ? new[] { "ctrl+s", "ctrl+shift+s", "f12" } : new[] { "ctrl+shift+s", "f12" })
                 {
-                    Hand.PlainLetters(); Hand.Press(k); for (long t = Clock.Ms; Clock.Ms - t < 1700 && !Dialog(front = Windows.Describe(Native.GetForegroundWindow())); ) Thread.Sleep(25); if (Dialog(front)) break;
+                    Hand.PlainLetters(); Hand.Press(k); for (long t = Clock.Ms; Clock.Ms - t < 1700 && !Dialog(front = Windows.Describe(Native.GetForegroundWindow())); ) Nap.Till(25); if (Dialog(front)) break;
                 }
             if (!Dialog(front)) { o.Break = true; Add(o, "没有出现普通的「另存为」窗口，看着画面一步步来"); return; }
             string found = null; IntPtr field = IntPtr.Zero;
             for (int round = 0; ; round++)
             {
-                laps.Add(Clock.Ms); if (!Native.IsWindowVisible(field)) field = IntPtr.Zero; for (long t = Clock.Ms; field == IntPtr.Zero && Clock.Ms - t < (SaveAs.Fields(front.Handle) ? 900 : 5000); Thread.Sleep(15)) { var now1 = Windows.Describe(Native.GetForegroundWindow()); if (Dialog(now1)) front = now1; field = SaveAs.Box(front.Handle); }       // before the one for the name there can be another that only says that something is being printed
+                laps.Add(Clock.Ms); if (!Native.IsWindowVisible(field)) field = IntPtr.Zero; for (long t = Clock.Ms; field == IntPtr.Zero && Clock.Ms - t < (SaveAs.Fields(front.Handle) ? 900 : 5000); Nap.Till(15)) { var now1 = Windows.Describe(Native.GetForegroundWindow()); if (Dialog(now1)) front = now1; field = SaveAs.Box(front.Handle); }       // before the one for the name there can be another that only says that something is being printed
                 for (int tries = SaveAs.Write(field, path) ? 9 : 0; tries < 9; tries++)
                 {
-                    var box = Edits(2500); if (box == null) throw new Miss("「另存为」里没有找到文件名框"); laps.Add(Clock.Ms); Hand.Press("ctrl+a"); Thread.Sleep(30); Hand.Type(path); Thread.Sleep(50); box = reader.Focused();
+                    var box = Edits(2500); if (box == null) throw new Miss("「另存为」里没有找到文件名框"); laps.Add(Clock.Ms); Hand.Press("ctrl+a"); Nap.Fixed(30); Hand.Type(path); Nap.Fixed(50); box = reader.Focused();
                     if (box == null || box.Value == path) break; if (tries >= 2) throw new Miss("文件名没有写对，现在是「" + box.Value + "」");
                 }
                 laps.Add(Clock.Ms); Format(Path.GetExtension(path), front.Handle); laps.Add(Clock.Ms);
                 // While it opens, the window may put the old name back over the one just written: 成绩.csv instead of 排好.csv. So the name has to stand still before Enter.
-                for (int firm = 0, tries = 0; field != IntPtr.Zero && firm < 7; Thread.Sleep(20)) if (SaveAs.Says(field, path)) firm++; else { firm = 0; if (++tries > 12) throw new Miss("「另存为」里的文件名写不进去，每次都变回别的名字"); Thread.Sleep(Math.Min(40 * tries, 300)); if (!Native.IsWindowVisible(field)) { IntPtr again1 = SaveAs.Box(front.Handle); if (again1 != IntPtr.Zero) field = again1; } if (Native.IsWindowVisible(field)) SaveAs.Write(field, path); }       /* it may go on putting the old name back for a while, or build the box anew */
+                for (int firm = 0, tries = 0; field != IntPtr.Zero && firm < 7; Nap.For(16)) if (SaveAs.Says(field, path)) firm++; else { firm = 0; if (++tries > 12) throw new Miss("「另存为」里的文件名写不进去，每次都变回别的名字"); Nap.For(Math.Min(40 * tries, 300)); if (!Native.IsWindowVisible(field)) { IntPtr again1 = SaveAs.Box(front.Handle); if (again1 != IntPtr.Zero) field = again1; } if (Native.IsWindowVisible(field)) SaveAs.Write(field, path); }       /* it may go on putting the old name back for a while, or build the box anew */
                 Hand.Press("enter"); bool asked = false, other = false; if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("enter pressed, laps so far: " + string.Join(" ", laps.Skip(1).Zip(laps, (x, y) => (x - y).ToString())) + " " + (Clock.Ms - laps[laps.Count - 1]));
-                for (long t = Clock.Ms; Clock.Ms - t < 6000 && !other; Thread.Sleep(15))
+                for (long t = Clock.Ms; Clock.Ms - t < 6000 && !other; Nap.Till(15))
                 {
                     front = Windows.Describe(Native.GetForegroundWindow());
                     foreach (var f in new[] { path, path + ".txt" }) if (File.Exists(f) && File.GetLastWriteTimeUtc(f) >= began) found = f;
@@ -1156,16 +1213,16 @@ namespace Yanzi
                         var words = reader.Read(900); var yes = words.Items.FirstOrDefault(i => i.Kind == "按钮" && Regex.IsMatch(i.Name, @"^(是|Yes)\b|^(是|Yes)\(")); string about = Replaces(words.Items); if (about == null && yes != null && words.Items.All(i => !i.Words) && Regex.IsMatch(front.Title, "^(确认另存为|Confirm Save As)$", RegexOptions.IgnoreCase) && field != IntPtr.Zero && SaveAs.Says(field, path)) about = Path.GetFileName(path) + " 已存在";       /* its words are drawn and cannot be had, but the box for the name still says which file it is about */ if (yes == null || about == null) { if (words.Items.Any(i => i.Kind == "按钮" && Regex.IsMatch(i.Name, "^(确定|OK)$"))) { o.Break = true; Add(o, "「另存为」里弹出了提示，看一下写的是什么"); return; } continue; }
                         if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("asked: " + about + " | field " + field + (field != IntPtr.Zero && SaveAs.Says(field, path) ? " says it" : " says something else")); if (!was || !Regex.IsMatch(about, @"(^|[\s「『“""'‘\\/])" + Regex.Escape(Path.GetFileNameWithoutExtension(path)), RegexOptions.IgnoreCase))        // it asks about some other file: never yes to that
                         {
-                            var no = words.Items.FirstOrDefault(i => i.Kind == "按钮" && Regex.IsMatch(i.Name, @"^(否|No)\b|^(否|No)\(")); if (no != null) Hand.Click(no.Center, false, 1, null); else Hand.Press("esc"); IntPtr ask = front.Handle; for (long w = Clock.Ms; Clock.Ms - w < 1500 && (Native.GetForegroundWindow() == ask || SaveAs.Box(Native.GetForegroundWindow()) == IntPtr.Zero); ) Thread.Sleep(20);
+                            var no = words.Items.FirstOrDefault(i => i.Kind == "按钮" && Regex.IsMatch(i.Name, @"^(否|No)\b|^(否|No)\(")); if (no != null) Hand.Click(no.Center, false, 1, null); else Hand.Press("esc"); IntPtr ask = front.Handle; for (long w = Clock.Ms; Clock.Ms - w < 1500 && (Native.GetForegroundWindow() == ask || SaveAs.Box(Native.GetForegroundWindow()) == IntPtr.Zero); ) Nap.Till(20);
                             if (round >= 2) { Hand.Press("esc"); throw new Miss("「另存为」要覆盖的是别的文件（" + Yanzi.Scene.Cut(about, 80) + "），点了否，没有保存"); } other = true; front = Windows.Describe(Native.GetForegroundWindow()); continue;
                         }
-                        asked = true; if (!made.Contains(path)) { Weigh(Risk.Ask, "用新内容覆盖已有的文件 " + path); Agreed.Add(path); } Hand.Click(yes.Center, false, 1, null);
+                        asked = true; if (!made.Contains(path) && !Ours8(path)) { Weigh(Risk.Ask, "用新内容覆盖已有的文件 " + path); Agreed.Add(path); } Hand.Click(yes.Center, false, 1, null);
                     }
                 }
                 if (!other) break;
             }
-            laps.Add(Clock.Ms); for (long t = Clock.Ms; found != null && Clock.Ms - t < 700 && !(Closed(found) && (Clock.Ms - t > 240 || Windows.Describe(Native.GetForegroundWindow()).Title.IndexOf(Path.GetFileNameWithoutExtension(found), StringComparison.OrdinalIgnoreCase) >= 0)); ) Thread.Sleep(15); laps.Add(Clock.Ms); if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("laps: " + string.Join(" ", laps.Skip(1).Zip(laps, (x, y) => (x - y).ToString()))); if (found == null) { o.Break = true; Add(o, "磁盘上没有看到新保存的 " + path); return; }
-            for (long t = Clock.Ms; Clock.Ms - t < (pictures.IsMatch(found) ? 9000 : 1200) && (new FileInfo(found).Length == 0 || pictures.IsMatch(found) && Picture(found) == null); ) Thread.Sleep(40);
+            laps.Add(Clock.Ms); for (long t = Clock.Ms; found != null && Clock.Ms - t < 700 && !(Closed(found) && (Clock.Ms - t > 240 || Windows.Describe(Native.GetForegroundWindow()).Title.IndexOf(Path.GetFileNameWithoutExtension(found), StringComparison.OrdinalIgnoreCase) >= 0)); ) Nap.For(15); laps.Add(Clock.Ms); if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("laps: " + string.Join(" ", laps.Skip(1).Zip(laps, (x, y) => (x - y).ToString()))); if (found == null) { o.Break = true; Add(o, "磁盘上没有看到新保存的 " + path); return; }
+            for (long t = Clock.Ms; Clock.Ms - t < (pictures.IsMatch(found) ? 9000 : 1200) && (new FileInfo(found).Length == 0 || pictures.IsMatch(found) && Picture(found) == null); ) Nap.For(40);
             made.Add(found); Respelt9(found); papers.Remove(found); papers.Add(found); Add(o, "已保存，磁盘上有了 " + found + "，" + Inside(found));
             if (pictures.IsMatch(found) && Paints(owner)) { string from = files.Keys.FirstOrDefault(f => pictures.IsMatch(f) && !string.Equals(f, found, StringComparison.OrdinalIgnoreCase) && string.Equals(Path.GetExtension(f), Path.GetExtension(found), StringComparison.OrdinalIgnoreCase) && owner.Title.IndexOf(Path.GetFileName(f), StringComparison.OrdinalIgnoreCase) >= 0); if (from != null && Alike(files[from], Bytes(found))) { o.Break = true; Add(o, "但它和打开的 " + Path.GetFileName(from) + " 一个点都不差：要是目标要求画、写、改，那一步没有进到图里"); } }
         }
@@ -1176,9 +1233,9 @@ namespace Yanzi
         /// <summary>Words typed in Paint only go into a frame of the text tool. When none is open, the tool is taken and the same place clicked once more.</summary>
         void Framed(Outcome o)
         {
-            for (long t = Clock.Ms; Clock.Ms - t < 500; Thread.Sleep(40)) if (Writing()) return;
+            for (long t = Clock.Ms; Clock.Ms - t < 500; Nap.Till(40)) if (Writing()) return;
             var tool = inked == null ? null : reader.Read(900).Items.FirstOrDefault(i => (i.Name == "文本" || i.Name == "Text") && !i.Words && !i.Disabled);
-            if (tool != null) { Hand.Click(tool.Center, false, 1, null); Thread.Sleep(250); Hand.Click(inked.Value, false, 1, null); for (long t = Clock.Ms; Clock.Ms - t < 900; Thread.Sleep(40)) if (Writing()) { Add(o, "画布上没有打开的文字框，先拿了「文本」工具，在刚才的位置点开一个"); return; } }
+            if (tool != null) { Hand.Click(tool.Center, false, 1, null); Nap.Fixed(250); Hand.Click(inked.Value, false, 1, null); for (long t = Clock.Ms; Clock.Ms - t < 900; Nap.Till(40)) if (Writing()) { Add(o, "画布上没有打开的文字框，先拿了「文本」工具，在刚才的位置点开一个"); return; } }
             throw new Miss("画图里现在没有打开的文字框，字打不进去。先 click 文本，再点要写字的地方（左上角就写 click 左上角），然后再 type");
         }
 
@@ -1186,7 +1243,7 @@ namespace Yanzi
         void Ink()
         {
             if (!Writing()) return; var tool = reader.Read(900).Items.FirstOrDefault(i => (i.Name == "铅笔" || i.Name == "Pencil") && !i.Words && !i.Disabled); if (tool == null) return;
-            Hand.Click(tool.Center, false, 1, null); for (long t = Clock.Ms; Clock.Ms - t < 900 && Writing(); ) Thread.Sleep(40); Thread.Sleep(120);
+            Hand.Click(tool.Center, false, 1, null); for (long t = Clock.Ms; Clock.Ms - t < 900 && Writing(); ) Nap.Till(40); Nap.Fixed(120);
         }
 
         /// <summary>Whether two pictures are the same, point for point.</summary>
@@ -1233,7 +1290,7 @@ namespace Yanzi
             if (ext.Length < 2) return; Func<List<Item>> look = () => reader.Read(900).Items; Func<string, bool> has = v => Regex.IsMatch(v, @"\*?" + Regex.Escape(ext) + @"(?!\w)|\*\.\*", RegexOptions.IgnoreCase); if (SaveAs.Shows(dialog, has)) return;
             var kind = look().FirstOrDefault(i => i.Kind == "下拉框" && Regex.IsMatch(i.Name, "类型|type", RegexOptions.IgnoreCase)); if (kind == null || kind.Value.Length == 0 || has(kind.Value) || !Regex.IsMatch(kind.Value, @"\*?\.\w{2,5}\b")) return;
             var before = eye.Now(); Hand.Click(kind.Center, false, 1, null); eye.Settle(before, 300, 110, 900); Item pick = null;
-            for (long t = Clock.Ms; pick == null && Clock.Ms - t < 1200; Thread.Sleep(60)) pick = look().FirstOrDefault(i => i.Kind == "列表项" && has(i.Name));
+            for (long t = Clock.Ms; pick == null && Clock.Ms - t < 1200; Nap.Till(60)) pick = look().FirstOrDefault(i => i.Kind == "列表项" && has(i.Name));
             if (pick == null) { Hand.Press("esc"); return; } before = eye.Now(); Hand.Click(pick.Center, false, 1, null); eye.Settle(before, 260, 110, 900);
         }
 
@@ -1276,7 +1333,7 @@ namespace Yanzi
         /// <summary>A page that did not answer the program may still come for the browser, which is more patient and has other ways: it has the last word. Null when the page is there after all.</summary>
         string Dead9(string host)
         {
-            for (long t = Clock.Ms; ; Thread.Sleep(120))
+            for (long t = Clock.Ms; ; Nap.For(120))
             {
                 string top = Beneath(Windows.Describe(Native.GetForegroundWindow())).Title; if (!blank1.IsMatch(top) && top.IndexOf(host, StringComparison.OrdinalIgnoreCase) < 0) return null; var no = broken1.Match(reader.Whole(1500) ?? ""); if (no.Success) { string who = Unknown9(host); if (who != null) return who; } if (no.Success) return "「" + host + "」打不开，浏览器说：" + no.Value + "。再等、再读它都没有用，换一个来源，并且告诉他换了"; if (Clock.Ms - t > 3000 && Look.Mute(host) && !Look.Stirs(host)) return "「" + host + "」连不上：先是不开浏览器去读，没有回音，现在浏览器里也是空白的。不要再开它、再读它，换一个来源，并且告诉他换了"; if (Clock.Ms - t > 7000) return "「" + host + "」等了十来秒还是空白的，浏览器还在替你等。写 read 前台 再看一次；还没有就换一个来源，并且告诉他换了";
             }
@@ -1306,7 +1363,7 @@ namespace Yanzi
         Item Searched(string target)
         {
             if (!Regex.IsMatch(Key(target.Trim(' ', '「', '」', '"')), "^(?:页面上?的?|网页上?的?|站内的?)?(?:搜索(?:输入)?(?:框|栏)?|search(?:box|field|bar)?)$")) return null; var front = Windows.Describe(Native.GetForegroundWindow()); if (!Web(front)) return null;
-            for (long t = Clock.Ms; Clock.Ms - t < 2200; Thread.Sleep(70))
+            for (long t = Clock.Ms; Clock.Ms - t < 2200; Nap.For(70))
             {
                 var s = reader.Read(900); var page = Sheet(s, front.Handle); if (page == null) continue; var fields = s.Items.Where(i => i != page && i.Kind == "输入框" && !i.Disabled && page.Box.Contains(i.Center)).ToList();
                 var named = fields.FirstOrDefault(i => searching.IsMatch(i.Name)); if (named != null) return named; if (Clock.Ms - t > 500 && fields.Count == 1) return fields[0]; if (Clock.Ms - t > 900 && !s.Partial) break;
@@ -1353,17 +1410,23 @@ namespace Yanzi
         /// <summary>What a saved file really holds, so that nobody has to take the typing on trust.</summary>
         static string Inside(string path)
         {
-            long size = new FileInfo(path).Length; if (size == 0 && !texts.IsMatch(path)) { long t4 = Clock.Ms; while (size == 0 && Clock.Ms - t4 < 15000) { System.Threading.Thread.Sleep(200); var i4 = new FileInfo(path); size = i4.Exists ? i4.Length : 0; } } /* a browser makes the file first and prints into it afterwards */ string plain = size + " 字节"; if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return "快捷方式，指向 " + (Disk.Leads(path) ?? "读不出来"); if (pictures.IsMatch(path)) { string p = Picture(path), ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant(); return p == null ? plain + "，但不是能打开的图片" : p + (p.StartsWith("HEIC", StringComparison.Ordinal) && ext != "heic" || p.StartsWith("PNG", StringComparison.Ordinal) && ext != "png" || p.StartsWith("JPEG", StringComparison.Ordinal) && !ext.StartsWith("jp", StringComparison.Ordinal) ? "，和扩展名 ." + ext + " 不符，要在「保存类型」里选对" : ""); }
+            long size = new FileInfo(path).Length; if (size == 0 && !texts.IsMatch(path)) { long t4 = Clock.Ms; while (size == 0 && Clock.Ms - t4 < 15000) { Nap.For(200); var i4 = new FileInfo(path); size = i4.Exists ? i4.Length : 0; } } /* a browser makes the file first and prints into it afterwards */ string plain = size + " 字节"; if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) return "快捷方式，指向 " + (Disk.Leads(path) ?? "读不出来"); if (pictures.IsMatch(path)) { string p = Picture(path), ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant(); return p == null ? plain + "，但不是能打开的图片" : p + (p.StartsWith("HEIC", StringComparison.Ordinal) && ext != "heic" || p.StartsWith("PNG", StringComparison.Ordinal) && ext != "png" || p.StartsWith("JPEG", StringComparison.Ordinal) && !ext.StartsWith("jp", StringComparison.Ordinal) ? "，和扩展名 ." + ext + " 不符，要在「保存类型」里选对" : ""); }
             if (size > 200000) return plain;
             try { var b = Bytes(path) ?? File.ReadAllBytes(path); if (b.Take(4000).Any(x => x == 0)) return plain; string t = System.Text.Encoding.UTF8.GetString(b).TrimStart('\uFEFF'); return t.Contains("\uFFFD") ? plain : "内容是「" + Yanzi.Scene.Cut(t, 160) + "」"; } catch (IOException) { return plain; } catch (UnauthorizedAccessException) { return plain; }
+        }
+
+        /// <summary>A folder was opened from inside its window: only when the window has got there does the next key mean that folder. A file that was opened comes up in a window of its own.</summary>
+        void Arrive8(string from, string name)
+        {
+            string to; try { to = Path.Combine(from, name); } catch (ArgumentException) { return; } bool folder = Directory.Exists(to); IntPtr old = Native.GetForegroundWindow(); long t = Clock.Ms;
+            if (folder) { string at = null; while (Clock.Ms - t < 6000 && ((at = Here()) == null || string.Equals(at.TrimEnd('\\'), from.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) Nap.For(25); if (Clock.Ms - t > 20) eye.Rest(80, 900); return; }
+            while (Clock.Ms - t < 8000 && Native.GetForegroundWindow() == old && (Clock.Ms - t < 700 || Windows.Busy())) Nap.For(40);
         }
 
         /// <summary>The folder shown by the Explorer window in front, or null.</summary>
         static string Here()
         {
-            if (Dry.Page != null) return null; try { dynamic w = Folder.View(Native.GetForegroundWindow()); if (w != null) { string p = w.Document.Folder.Self.Path; if (Directory.Exists(p)) return p; } }
-            catch (Exception e) { Trace.WriteLine("explorer: " + e.Message); }    // then full paths are needed
-            return null;
+            if (Dry.Page != null) return null; IntPtr front = Native.GetForegroundWindow(); return Folder.Within<string>(2500, null, () => { dynamic w = Folder.View(front); if (w == null) return null; string p = w.Document.Folder.Self.Path; return Directory.Exists(p) ? p : null; });       // when there is no answer, full paths are needed
         }
 
         /// <summary>The folder that bare names are meant in: the one in front, unless they stand only in the one whose list was read last.</summary>
@@ -1394,6 +1457,13 @@ namespace Yanzi
             if (!said.Success) return text; var lines = flat.Split('⏎'); return said.Groups["w"].Value.IndexOf('段') < 0 || lines.Any(l => l.Trim().Length == 0) ? text : string.Join("⏎⏎", lines);
         }
 
+        /// <summary>New folders, made on the disk itself. The window that shows the place is told about it.</summary>
+        void Folders8(Act a, Outcome o)
+        {
+            Unmeant8(a.Target); var news = new List<string>(); try { Add(o, Disk.Make8(a.Target, a.To, Near8(a.Target), news)); } catch (UnauthorizedAccessException e) { throw new Miss("没有权限：" + e.Message); } catch (IOException e) { throw new Miss("没做成：" + e.Message); } catch (ArgumentException e) { throw new Miss("名字看不懂：" + e.Message); } catch (NotSupportedException e) { throw new Miss("名字看不懂：" + e.Message); }
+            finally { foreach (var f in news) made.Add(f); if (news.Count > 0) { Disk.Show8(news); string seen8 = Here(); if (seen8 != null && news.Any(f => string.Equals(Path.GetDirectoryName(f), seen8.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))) eye.Settle(eye.Latest, 200, 100, 700); } }
+        }
+
         /// <summary>Moves, copies or renames files on the disk itself, and remembers where those went that were opened or written before. False when the names are not those of files.</summary>
         bool Shift(Act a, Outcome o)
         {
@@ -1405,7 +1475,7 @@ namespace Yanzi
             }
             var gone = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); Action<int, string> many = (n, where) => Weigh(Risk.Ask, "一次改动 " + n + " 个文件：" + where);
             string said; try { said = link ? Disk.Link(a.Target, a.To, here, gone, Since) : a.Verb == "rename" ? Disk.Rename(a.Target, a.Text, here, many, gone) : Disk.Send(a.Target, a.To, here, copy, many, gone); } catch (UnauthorizedAccessException e) { throw new Miss("没有权限：" + e.Message); } catch (IOException e) { throw new Miss("没做成：" + e.Message); } catch (ArgumentException e) { throw new Miss("名字看不懂：" + e.Message); }
-            finally { if (a.Verb == "rename") foreach (var g in gone) Renamed1(g.Key, g.Value); foreach (var g in gone) { byte[] was; if (copy) { made.Add(g.Value); Undo.Made(g.Value); } else { Undo.Moved(g.Key, g.Value); if (made.Remove(g.Key)) made.Add(g.Value); if (files.TryGetValue(g.Key, out was)) { files.Remove(g.Key); files[g.Value] = was; } } } }
+            finally { if (a.Verb == "rename") foreach (var g in gone) Renamed1(g.Key, g.Value); foreach (var g in gone) { byte[] was; if (copy) { made.Add(g.Value); Undo.Made(g.Value); } else { Undo.Moved(g.Key, g.Value); if (made.Remove(g.Key)) made.Add(g.Value); if (files.TryGetValue(g.Key, out was)) { files.Remove(g.Key); files[g.Value] = was; } } } Disk.Show8(gone.Keys.Concat(gone.Values)); }
             if (said == null && into1 != null) throw new Miss("「" + into1 + "」里没有「" + Yanzi.Scene.Cut(a.Target, 120) + "」，里面有：" + Yanzi.Scene.Cut(string.Join("、", Directory.GetFileSystemEntries(into1).Select(Path.GetFileName)), 300)); if (said == null) return false; eye.Settle(eye.Latest, 260, 120, 1200); Add(o, said); return true;
         }
 
@@ -1420,9 +1490,9 @@ namespace Yanzi
         /// <summary>A window of another program lies over the place: a panel that comes out when the mouse is near, one that was left in front, an advertisement in the corner. The mouse goes away from it, ours comes forward, and a small one that floats over everything is pushed to the other side. Nothing in it is pressed.</summary>
         void Clear9(Point p, Win lid, IntPtr ours)
         {
-            var mine = Windows.Describe(ours).Box; Hand.Hover(new Point(mine.X + mine.Width / 2, mine.Y + Math.Min(mine.Height / 2, 420))); for (long t = Clock.Ms; Clock.Ms - t < 600 && Top(p) == lid.Handle; ) Thread.Sleep(20); if (Top(p) != lid.Handle) return;
-            if ((Native.GetWindowLongPtr(lid.Handle, -20).ToInt64() & 8) == 0) { Windows.Raise(ours); for (long t = Clock.Ms; Clock.Ms - t < 500 && Top(p) == lid.Handle; ) Thread.Sleep(20); return; }
-            if (Gate.Private(lid) || (long)lid.Box.Width * lid.Box.Height > (long)eye.ScreenW * eye.ScreenH / 3) return; Native.SetWindowPos(lid.Handle, IntPtr.Zero, p.X > eye.ScreenW / 2 ? 0 : eye.ScreenW - lid.Box.Width, lid.Box.Y, 0, 0, 0x15); for (long t = Clock.Ms; Clock.Ms - t < 300 && Top(p) == lid.Handle; ) Thread.Sleep(20);       // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+            var mine = Windows.Describe(ours).Box; Hand.Hover(new Point(mine.X + mine.Width / 2, mine.Y + Math.Min(mine.Height / 2, 420))); for (long t = Clock.Ms; Clock.Ms - t < 600 && Top(p) == lid.Handle; ) Nap.Till(20); if (Top(p) != lid.Handle) return;
+            if ((Native.GetWindowLongPtr(lid.Handle, -20).ToInt64() & 8) == 0) { Windows.Raise(ours); for (long t = Clock.Ms; Clock.Ms - t < 500 && Top(p) == lid.Handle; ) Nap.Till(20); return; }
+            if (Gate.Private(lid) || (long)lid.Box.Width * lid.Box.Height > (long)eye.ScreenW * eye.ScreenH / 3) return; Native.SetWindowPos(lid.Handle, IntPtr.Zero, p.X > eye.ScreenW / 2 ? 0 : eye.ScreenW - lid.Box.Width, lid.Box.Y, 0, 0, 0x15); for (long t = Clock.Ms; Clock.Ms - t < 300 && Top(p) == lid.Handle; ) Nap.Till(20);       // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
         }
 
         /// <summary>Suggestions that dropped down from one field can lie over the next, and a press would pick one of them. Esc puts them away.</summary>
@@ -1432,7 +1502,7 @@ namespace Yanzi
             for (int k = 0; k < 2; k++)
             {
                 IntPtr over = Top(p); if (over == it.Window || over == IntPtr.Zero) return; var w = Windows.Describe(over); if (!w.Popup || w.Class == "tooltips_class32" || w.Pid != Windows.Describe(it.Window).Pid) return;
-                Hand.Press("esc"); for (long t = Clock.Ms; Clock.Ms - t < 400 && Top(p) == over; ) Thread.Sleep(15);
+                Hand.Press("esc"); for (long t = Clock.Ms; Clock.Ms - t < 400 && Top(p) == over; ) Nap.Till(15);
             }
         }
 
@@ -1449,8 +1519,8 @@ namespace Yanzi
             var it = aimed; bool sure = it != null && it.Kind == "输入框"; long room = sure ? 4L * it.Box.Width * it.Box.Height + 4000 : 0;
             for (int tries = 0; ; tries++)
             {
-                Hand.Click(p, false, 1, null); Item f = null; if (!sure) { Thread.Sleep(90); return; }
-                for (long t = Clock.Ms; Clock.Ms - t < (tries == 0 ? 300 : 600); Thread.Sleep(15)) { f = reader.Focused(); if (f != null && f.Box.Contains(p) && (long)f.Box.Width * f.Box.Height <= room) return; }
+                Hand.Click(p, false, 1, null); Item f = null; if (!sure) { Nap.Fixed(70); return; }
+                for (long t = Clock.Ms; Clock.Ms - t < (tries == 0 ? 300 : 600); Nap.Till(15)) { f = reader.Focused(); if (f != null && f.Box.Contains(p) && (long)f.Box.Width * f.Box.Height <= room) return; }
                 if (tries > 0) throw new Miss("点了「" + it.Name + "」，光标没有进去" + (f != null && f.Name.Length > 0 ? "，在「" + Yanzi.Scene.Cut(f.Name, 30) + "」上" : "")); Uncover(p);
             }
         }
@@ -1502,25 +1572,30 @@ namespace Yanzi
         /// <summary>The files that are selected in a folder window, with their whole path.</summary>
         internal static List<string> Picked(IntPtr window)
         {
-            var o = new List<string>();
-            try { dynamic w = Folder.View(window); if (w != null) foreach (dynamic i in w.Document.SelectedItems()) { string p = i.Path; if (!o.Contains(p)) o.Add(p); } }
-            catch (Exception e) { Trace.WriteLine("folder: " + e.Message); } return o;
+            return Folder.Within(2500, new List<string>(), () => { var o = new List<string>(); dynamic w = Folder.View(window); if (w != null) foreach (dynamic i in w.Document.SelectedItems()) { string p = i.Path; if (!o.Contains(p)) o.Add(p); } return o; });
         }
 
         void Write(string text, Frame before, Outcome o, bool whole = false)
         {
+            // An empty page of Notepad says itself what is in it. Asking the window for its elements the first time takes a third of a second.
+            var page8 = Windows.Describe(Native.GetForegroundWindow()); if (!whole && text.Length > 0 && string.Equals(page8.App, "notepad", StringComparison.OrdinalIgnoreCase) && !Dialog(page8) && SaveAs.All(page8.Handle) == "")
+            {
+                string why8; Weigh(Gate.Key(text.Contains("⏎") ? "enter" : "", page8, out why8), why8); Weigh(Gate.Line(text, page8, out why8), why8); Ours(page8); Unchanged(page8); if (text.Contains("⏎")) Enter(page8); string want8 = Flat(text);
+                if (want8.Length > 0 && SaveAs.Insert(page8.Handle, text.Replace("⏎", "\r\n"))) for (long t = Clock.Ms; Clock.Ms - t < 400; Nap.Till(8)) if (Flat(SaveAs.All(page8.Handle) ?? "").IndexOf(want8, StringComparison.OrdinalIgnoreCase) >= 0) return;
+            }
             var f = reader.Focused(); if (f != null && f.Password) throw new Miss("这是密码框，要由用户自己输入");
             var d = f != null && Months(f.Name) >= 0 ? day.Match(text) : Match.Empty; if (d.Success) { Ours(Windows.Describe(Native.GetForegroundWindow())); if (Calendar(Point.Empty, null, int.Parse(d.Groups[1].Value), int.Parse(d.Groups[2].Value), int.Parse(d.Groups[3].Value), o)) { picked = Clock.Ms; return; } }
             var front = Windows.Describe(Native.GetForegroundWindow()); string why; Weigh(Gate.Key(text.Contains("⏎") ? "enter" : "", front, out why), why); Weigh(Gate.Line(text, front, out why), why); Ours(front); Unchanged(front); if (text.Contains("⏎")) Enter(front);
             string want = Flat(text); bool tells = want.Length > 0 && f != null && (f.Kind == "输入框" || f.Kind == "文档" && !browsers.Contains(front.App));
             string had = whole && tells ? Flat(f.Value) : ""; Func<string, bool> left = has => had.Length > 0 && had != want && !want.Contains(had) && has.Contains(had);       // the old words are still there
             string was = tells ? f.Value : null; Func<bool> arrived = () => { var now = reader.Focused(); return now != null && now.Kind == f.Kind && now.Value != was && Flat(now.Value).IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0; };       // typing is slow on purpose: at 3 ms a sign, commas changed places with the letters before them
-            for (int tries = 0; tries < (whole && tells ? 3 : 1); tries++)
+            for (int tries = whole && tells && f.Kind == "输入框" && !text.Contains("⏎") ? -1 : 0; tries < (whole && tells ? 3 : 1); tries++)
             {
-                if (tries == 1) { Hand.Press("ctrl+end"); Hand.Press("ctrl+shift+home"); Thread.Sleep(30); }       // programs of the older kind do not know ctrl+a
+                if (tries == -1) { if (!reader.Put(text)) continue; for (long t = Clock.Ms; Clock.Ms - t < 160; Nap.Till(20)) { var now = reader.Focused(); if (now == null || now.Kind != f.Kind) break; if (Bare(Flat(now.Value)) == Bare(want)) return; } Hand.Press("ctrl+a"); Nap.Fixed(20); continue; }
+                if (tries == 1) { Hand.Press("ctrl+end"); Hand.Press("ctrl+shift+home"); Nap.Fixed(30); }       // programs of the older kind do not know ctrl+a
                 if (tries == 2) { var last = reader.Focused(); if (last == null || !left(Flat(last.Value)) || !reader.Put(text)) break; } else if (tries == 0 && tells && string.Equals(front.App, "notepad", StringComparison.OrdinalIgnoreCase) && SaveAs.Insert(front.Handle, text.Replace("⏎", "\r\n"))) { } else if (text.Length <= (tells ? 30 : 160) || !Hand.Paste(text, tells ? arrived : null)) Hand.Type(text);
                 // The field itself is the first to say what has arrived.
-                for (long t = Clock.Ms; tells && Clock.Ms - t < 500; Thread.Sleep(12)) { var now = reader.Focused(); if (now == null || now.Kind != f.Kind) { tells = false; break; } string has = Flat(now.Value); if (whole && f.Kind == "输入框" ? Bare(has) == Bare(want) : has.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) return; }
+                for (long t = Clock.Ms; tells && Clock.Ms - t < 500; Nap.Till(12)) { var now = reader.Focused(); if (now == null || now.Kind != f.Kind) { tells = false; break; } string has = Flat(now.Value); if (whole && f.Kind == "输入框" ? Bare(has) == Bare(want) : has.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) return; }
             }
             if (!whole && tells && !text.Contains("⏎") && text.Length > 1 && text.Length <= 160)       // as long as it should be, and not the same: a sign has gone wrong on the way. It is marked and put in once more, in one piece
             {
@@ -1554,14 +1629,14 @@ namespace Yanzi
         /// <summary>A word that was clicked and is no field: what is typed now would go nowhere, or somewhere else.</summary>
         void Fillable()
         {
-            if (aimed == null || !Regex.IsMatch(aimed.Kind, "^(文字|列表项|链接|菜单项|标签页)$")) return; Thread.Sleep(60); var on = reader.Focused(); if (on != null && Regex.IsMatch(on.Kind, "^(输入框|下拉框|数字框|文档|数据项)$")) return;
+            bool press8 = aimed != null && aimed.Kind == "按钮"; if (aimed == null || !press8 && !Regex.IsMatch(aimed.Kind, "^(文字|列表项|链接|菜单项|标签页)$")) return; Nap.Fixed(60); var on = reader.Focused(); if (press8 && (on == null || !Regex.IsMatch(on.Kind, "^(按钮|数据项)$"))) return; if (!press8 && on != null && Regex.IsMatch(on.Kind, "^(输入框|下拉框|数字框|文档|数据项)$")) return; if (press8 && on.Kind == "数据项") Shut();
             var can = reader.Read(900).Items.Where(i => !i.Disabled && (i.Kind == "输入框" || i.Kind == "下拉框") && i.Name.Length > 0).Select(i => "「" + Bald(i.Name) + "」").Distinct().Take(12).ToList(); throw new Miss("「" + Bald(aimed.Name) + "」是" + aimed.Kind + "，不能填" + (can.Count > 0 ? "，能填的有：" + string.Join("、", can) : ""));
         }
 
         Item Twin(string target)
         {
             string want = Key(target.Trim(' ', '「', '」', '"')).TrimEnd(':'); var group = twins.FirstOrDefault(g => g.Contains(want)); if (group == null) return null;
-            for (long t = Clock.Ms; Clock.Ms - t < 2600; Thread.Sleep(60)) { var s = reader.Read(900); var it = s.Items.FirstOrDefault(i => i.Kind == "输入框" && group.Contains(Key(i.Name).TrimEnd(':'))); if (it != null) return it; if (Clock.Ms - t > 800 && !s.Partial) break; } return null;
+            for (long t = Clock.Ms; Clock.Ms - t < 2600; Nap.For(60)) { var s = reader.Read(900); var it = s.Items.FirstOrDefault(i => i.Kind == "输入框" && group.Contains(Key(i.Name).TrimEnd(':'))); if (it != null) return it; if (Clock.Ms - t > 800 && !s.Partial) break; } return null;
         }
 
         Point Place(string target, out string name, bool words = false)
@@ -1588,8 +1663,8 @@ namespace Yanzi
                 return p;
             }
             var fixed1 = Cornered(target); if (fixed1 != null) { aimed = new Item { Kind = "画面", Name = target, Box = new Rectangle(fixed1.Value.X - 1, fixed1.Value.Y - 1, 2, 2) }; return fixed1.Value; }
-            if (!filling && !words) { var nav = Burger(target); if (nav != null) { name = nav.Name; aimed = nav; return Aim(nav); } Unfold(target); } var hit = (filling ? Searched(target) ?? Twin(target) : null) ?? Named(target, 3500, words); if (hit == null) { var menu = Menu(reader.Read(900)); throw new Miss(menu.Count > 0 ? "打开的菜单里没有「" + target + "」，有的是：" + string.Join("、", menu.Take(24)) : "屏幕上没有找到「" + target + "」" + (reader.Read(900).Items.Any(i => i.Kind == "树节点") ? "。要是在左边的树里，就从看得到的那一层写起：tree 上一层 > 下一层 > " + target.Trim('「', '」') : "")); }
-            if (hit.Kind != "画面" && Clock.Ms - eye.MovedAt < 160) { eye.Settle(eye.Latest, 90, 90, 600); hit = Named(target, 500, words) ?? hit; }       // a menu that is still unfolding: take the place where it comes to rest
+            if (!filling && !words) { var nav = Burger(target); if (nav != null) { name = nav.Name; aimed = nav; return Aim(nav); } Unfold(target); } var hit = (filling ? Searched(target) ?? Twin(target) : null) ?? Named(target, 3500, words); if (hit == null && !filling && !words) hit = Deeper8(target); if (hit == null) { var menu = Menu(reader.Read(900)); throw new Miss(menu.Count > 0 ? "打开的菜单里没有「" + target + "」，有的是：" + string.Join("、", menu.Take(24)) : "屏幕上没有找到「" + target + "」" + (reader.Read(900).Items.Any(i => i.Kind == "树节点") ? "。要是在左边的树里，就从看得到的那一层写起：tree 上一层 > 下一层 > " + target.Trim('「', '」') : "")); }
+            if (hit.Kind != "画面" && Clock.Ms - eye.MovedAt < 110) { eye.Rest(64, 600); hit = Named(target, 500, words) ?? hit; }       // a menu that is still unfolding: take the place where it comes to rest
             name = hit.Name; aimed = hit; if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("  at " + hit.Kind + "「" + hit.Name + "」 " + hit.Box); return Aim(hit);
         }
 
@@ -1658,11 +1733,11 @@ namespace Yanzi
             if (front.App == "win32calc")
             {
                 Func<bool> full = () => reader.Read(900).Items.Any(i => i.Kind == "按钮" && Regex.IsMatch(Bald(i.Name), "^(正弦|sin|sine)$", RegexOptions.IgnoreCase)); if (!mixed || full()) return null;
-                Hand.Press("alt+2"); for (long t = Clock.Ms; Clock.Ms - t < 1500; Thread.Sleep(60)) if (full()) { eye.Settle(eye.Latest, 160, 100, 700); return "计算器先换成了「科学型」，这样先乘除后加减"; } return null;
+                Hand.Press("alt+2"); for (long t = Clock.Ms; Clock.Ms - t < 1500; Nap.Till(60)) if (full()) { eye.Settle(eye.Latest, 160, 100, 700); return "计算器先换成了「科学型」，这样先乘除后加减"; } return null;
             }
             Func<string> now = () => reader.Read(900).Items.Select(i => moded.Match(Bald(i.Name))).Where(m => m.Success && m.Groups[1].Value != "计算").Select(m => m.Groups[1].Value.Trim()).FirstOrDefault() ?? ""; string was = now(); if (was.Length == 0 || day.IsMatch(text) && Regex.IsMatch(was, "日期|Date", RegexOptions.IgnoreCase)) return null;       // 2026/5/5 is a day there, not a sum
             if (Regex.IsMatch(was, "^(科学|Scientific)$") || Regex.IsMatch(was, "^(标准|Standard)$") && !mixed) return null;
-            Hand.Press(mixed ? "alt+2" : "alt+1"); for (long t = Clock.Ms; Clock.Ms - t < 1500; Thread.Sleep(60)) { string s = now(); if (s.Length > 0 && s != was) { eye.Settle(eye.Latest, 160, 100, 700); return "计算器原来停在「" + was + "」，先换成了「" + s + "」"; } } return null;
+            Hand.Press(mixed ? "alt+2" : "alt+1"); for (long t = Clock.Ms; Clock.Ms - t < 1500; Nap.For(60)) { string s = now(); if (s.Length > 0 && s != was) { eye.Settle(eye.Latest, 160, 100, 700); return "计算器原来停在「" + was + "」，先换成了「" + s + "」"; } } return null;
         }
 
         bool leads;     // what is being typed is only an address or something to search for
@@ -1671,7 +1746,7 @@ namespace Yanzi
         /// <summary>"get A、B、C": the names one by one. null when it is a single name.</summary>
         static string[] Several(string target)
         {
-            string s = Regex.Replace(target, @"[」""]\s*[、，,和]\s*[「""]", "、").Trim('「', '」', '"', ' '); var parts = Regex.Split(s, @"\s*[、，,]\s*").Select(x => x.Trim()).Where(x => x.Length > 0).ToArray(); return parts.Length > 1 && parts.Length <= 8 && parts.All(p => p.Length <= 30) ? parts : null;
+            string s = Regex.Replace(target, @"[」""]\s*[、，,和]\s*[「""]", "、").Trim('「', '」', '"', ' '); if (!s.Contains("的")) s = Regex.Replace(s, @"(?<=[、，,][^、，,]{1,30})\s*(?:和|以及|与|及)\s*(?=[^、，,]{2,30}$)|\s+(?:和|以及|与|及)\s+", "、"); var parts = Regex.Split(s, @"\s*[、，,]\s*").Select(x => x.Trim()).Where(x => x.Length > 0).ToArray(); return parts.Length > 1 && parts.Length <= 8 && parts.All(p => p.Length <= 30) ? parts : null;
         }
 
         static readonly string[][] same = { new[] { "设备名称", "计算机名称", "计算机名", "电脑名称", "电脑名", "主机名", "系统名称", "devicename", "computername" }, new[] { "机带ram", "已安装的内存", "已安装的物理内存(ram)", "内存大小", "内存", "installedram" }, new[] { "处理器", "cpu", "processor" }, new[] { "逻辑处理器", "虚拟处理器", "logicalprocessors", "virtualprocessors" }, new[] { "显示结果", "计算结果", "结果", "答案", "得数", "result" } };
@@ -1690,7 +1765,7 @@ namespace Yanzi
         /// <summary>Tells when a label is what the goal calls something else.</summary>
         string Called(string asked) { string key = Key(asked).TrimEnd(':', '：'); var group = same.FirstOrDefault(g => g.Contains(key)); if (group == null || Key(Goal).Contains(key)) return ""; string other = group.Where(x => x != key && Key(Goal).Contains(x)).OrderByDescending(x => x.Length).FirstOrDefault(); return other == null ? "" : "（就是目标里说的「" + other + "」，这里叫「" + asked.Trim(' ', '「', '」', '"') + "」）"; }
 
-        static readonly Regex calling = new Regex(@"^(.+?)\s*(?:的?值)?\s*(?:为|是|叫做?|记为|记作|存为|存成|作为|=|＝|->|→)?\s*\{\s*([^{}.:：]{1,24}?)\s*\}$");      // get 设备名称 为 {名字}
+        static readonly Regex calling = new Regex(@"^(.+?)\s*(?:的?\s*值)?\s*(?:为|是|叫做?|记为|记作|存为|存成|作为|=|＝|->|→)?\s*\{\s*([^{}.:：]{1,24}?)\s*\}$");      // get 设备名称 为 {名字}
         static readonly Regex crossing = new Regex(@"^[「""]?(.+?)[」""]?\s*(?:这一|那一|所在)?(?:行|条)?(?:里|中)?\s*的\s*[「""]?([^的「」""]+?)[」""]?\s*(?:(?:这一|那一)?(?:列|栏))?(?:\s*的?值)?$");      // 「.tokyo」行的 TLD Manager
         /// <summary>2550 × 1600 (推荐): what Settings thinks of a value is no part of it.</summary>
         string Unmarked8(string v) { return Regex.IsMatch(Goal, "推荐|recommended", RegexOptions.IgnoreCase) ? v : Regex.Replace(v, @"(?<=\S)\s*[（(]\s*(?:推荐|建议|Recommended)\s*[）)]\s*$", "", RegexOptions.IgnoreCase); }
@@ -1701,7 +1776,8 @@ namespace Yanzi
         /// <summary>The label that says the same in other words: 版本号 for "Windows 版本号", 设备名称 for 电脑名称. null when there is none.</summary>
         string Akin(string asked)
         {
-            string key = Key(asked); Func<string, string> han = x => Regex.Replace(x, @"[^\u4e00-\u9fff]", ""); string want = han(key); var front = Windows.Describe(Native.GetForegroundWindow()); if (Web(front)) return null; var words = reader.Read(900).Items.Concat(Clock.Ms - reader.TiredAt < 10000 && reader.TiredAt > 0 ? new List<Item>() : reader.Away(front, false)).Where(i => i.Kind == "文字").Select(i => Bald(i.Name).TrimEnd(':', '：')).Where(n => n.Length > 0).Distinct().ToList();
+            string key = Key(asked); Func<string, string> han = x => Regex.Replace(x, @"[^\u4e00-\u9fff]", ""); string want = han(key); var front = Windows.Describe(Native.GetForegroundWindow()); if (Web(front)) return null; var here8 = reader.Read(900).Items; bool vast8 = Clock.Ms - reader.TiredAt < 10000 && reader.TiredAt > 0 || front.Class != "ApplicationFrameWindow" && front.Class != "WinUIDesktopWin32WindowClass" && (reader.Lasts8 > 400 || here8.Count > 100);       // the list of processes: going through what it holds out of view once took seven seconds
+            var words = here8.Concat(vast8 ? new List<Item>() : reader.Away(front, false)).Where(i => i.Kind == "文字").Select(i => Bald(i.Name).TrimEnd(':', '：')).Where(n => n.Length > 0).Distinct().ToList();
             var disk = drive.Match(asked); if (disk.Success) { string mark = "(" + disk.Groups[1].Value.ToUpperInvariant() + ":)"; var it = reader.Read(900).Items.FirstOrDefault(i => i.Kind == "列表项" && Bald(i.Name).EndsWith(mark, StringComparison.Ordinal)); if (it != null) return it.Name; }
             var group = same.FirstOrDefault(g => g.Contains(key)); if (group != null) { string hit = words.FirstOrDefault(n => group.Contains(Key(n))); if (hit != null) return hit; }
             return want.Length < 3 ? null : words.Where(n => { string k = han(Key(n)); return k.Length >= 2 && k.Length * 2 >= want.Length && want.EndsWith(k, StringComparison.Ordinal); }).OrderByDescending(n => han(Key(n)).Length).FirstOrDefault();
@@ -1714,6 +1790,13 @@ namespace Yanzi
             var other = Twin9(all, name, x => x.Kind == "列表项" || x.Kind == "数据项"); if (other != null) { Under(other, all); if (other.Cells != null && other.Heads != null && other.Heads.Length > 1) return other; twin9 = null; } return null;
         }
 
+        readonly Dictionary<string, long> barren8 = new Dictionary<string, long>();
+        /// <summary>Going through all that a large window holds out of view takes seconds. What was not there a moment ago is not looked for again as long as nothing has been pressed.</summary>
+        bool Reveal8(string key, Func<Item, int> fit)
+        {
+            string at = Native.GetForegroundWindow() + "|" + key; long last; if (barren8.TryGetValue(at, out last) && last > Hand.At && Clock.Ms - last < 9000) return false; long t = Clock.Ms; bool got = reader.Reveal(fit); if (!got && Clock.Ms - t > 500) barren8[at] = Clock.Ms; return got;
+        }
+
         Item Named(string name, int ms, bool words = false, bool only = false)       // only: from the list, never by pointing at the picture
         {
             string want = Key(name); if (want.Length == 0) return null; long t = Clock.Ms; int seen = 0; bool scrolled = false, opened = false, turned = false, far = false, asked8 = false;       // far: a long page, whose text has said already what is on it
@@ -1722,49 +1805,53 @@ namespace Yanzi
                 var all = reader.Read(1200); var page = Web(all.Front) ? Sheet(all, all.Front.Handle) : null; var best = all.Items.Where(i => !(page != null && i.Kind == "输入框" && Key(i.Name) == "搜索框" && !page.Box.Contains(i.Center))).Select(i => new { i, f = Rank(i, want, words, only, name.Trim()) }).Where(x => x.f > 0).Select(x => new { x.i, f = x.f + (page != null && x.i != page && page.Box.Contains(x.i.Center) ? 80 : 0) + (filling && Box(x.i) ? 60 : 0) }).OrderByDescending(x => x.f).FirstOrDefault();
                 if (!asked8 && !only && Web(all.Front) && (best == null || filling && !(Box(best.i) && Key(best.i.Name) == want))) { asked8 = true; var blank = reader.Blank(i => Key(i.Name) == want ? 100 : filling ? Fit(i, want, false) : 0); if (blank != null) { eye.Settle(eye.Latest, 160, 90, 700); return blank; } }
                 if (best != null) return only ? best.i : Core(best.i, all.Items);
-                if (!scrolled) { scrolled = true; int into = Web(all.Front) ? reader.Into(name.Trim()) : -2; far = into != -2; if (into == 1 || !far && reader.Reveal(i => Fit(i, want, words))) { eye.Settle(eye.Latest, 260, 110, 900); continue; } }
-                var other = Twin9(all.Items, name.Trim(), i => words || !i.Words); if (other != null) return only ? other : Core(other, all.Items); if (!turned) { turned = true; if (!far && Regex.IsMatch(name, "[A-Za-z]{3}|[\u4e00-\u9fff]{2}") && reader.Reveal(i => Tongue.Twin(i.Name, name) ? 100 : 0)) { eye.Settle(eye.Latest, 260, 110, 900); continue; } }
+                if (!scrolled) { scrolled = true; int into = Web(all.Front) ? reader.Into(name.Trim()) : -2; far = into != -2; bool both8 = !far && Regex.IsMatch(name, "[A-Za-z]{3}|[\u4e00-\u9fff]{2}"); if (both8) turned = true;       // the same thing in the other language is looked for on the same way through
+                    if (into == 1 || !far && Reveal8(want + (words ? "|w" : ""), i => { int f = Fit(i, want, words); return f > 44 || !both8 ? f : Tongue.Twin(i.Name, name) ? 45 : f; })) { eye.Settle(eye.Latest, 260, 110, 900); continue; } }
+                var other = Twin9(all.Items, name.Trim(), i => words || !i.Words); if (other != null) return only ? other : Core(other, all.Items); if (!turned) { turned = true; if (!far && Regex.IsMatch(name, "[A-Za-z]{3}|[\u4e00-\u9fff]{2}") && Reveal8(want + "|t", i => Tongue.Twin(i.Name, name) ? 100 : 0)) { eye.Settle(eye.Latest, 260, 110, 900); continue; } }
                 var group = buttons.FirstOrDefault(g => g.Contains(want)); var alt = group == null ? null : all.Items.Where(i => !i.Words && !i.Disabled).Select(i => new { i, f = group.Max(g => Fit(i, g, false)) }).Where(x => x.f >= 60).OrderByDescending(x => x.f).FirstOrDefault(); if (alt != null) return alt.i;
                 if (Clock.Ms - t > 450 && Clock.Ms - eye.MovedAt > 250 && Menu(all).Count > 0) return null;       // a menu is open and says what it has
                 if (!only && !opened && !words && Clock.Ms - t > 120 && !Web(all.Front))       // kept under a button that has a part of its name: opened, and looked into
                 {
-                    opened = true; string by = reader.Expand(n => { string k = Key(n); return k.Length >= 2 && k.Length < want.Length && want.Contains(k); }); if (by != null) { for (long u = Clock.Ms; Clock.Ms - u < 1200; Thread.Sleep(60)) if (reader.Read(900).Items.Any(i => !i.Words && Fit(i, want, words) > 0)) { eye.Settle(eye.Latest, 90, 90, 600); break; } if (reader.Read(900).Items.Any(i => !i.Words && Fit(i, want, words) > 0)) continue; Hand.Press("esc"); eye.Settle(eye.Latest, 150, 90, 600); }
+                    opened = true; string by = reader.Expand(n => { string k = Key(n); return k.Length >= 2 && k.Length < want.Length && want.Contains(k); }); if (by != null) { for (long u = Clock.Ms; Clock.Ms - u < 1200; Nap.Till(60)) if (reader.Read(900).Items.Any(i => !i.Words && Fit(i, want, words) > 0)) { eye.Settle(eye.Latest, 90, 90, 600); break; } if (reader.Read(900).Items.Any(i => !i.Words && Fit(i, want, words) > 0)) continue; Hand.Press("esc"); eye.Settle(eye.Latest, 150, 90, 600); }
                 }
                 // Not in the list: many programs draw their own buttons. Let the model point at it in the picture, now and once more at the end.
-                if (only) { if (hurry && Clock.Ms - t > 120 || Clock.Ms - t > ms || Rested(t, 1200) && !Windows.Busy()) return null; Thread.Sleep(90); continue; }       // at rest: waiting longer brings nothing
+                if (only) { if (hurry && Clock.Ms - t > 120 || Clock.Ms - t > ms || Still6(t, 1200) && !Windows.Busy()) return null; Nap.Till(90); continue; }       // at rest: waiting longer brings nothing
                 if (seen == 0 && Clock.Ms - t > 250 || seen == 1 && Clock.Ms - t > ms - 900) { seen++; var p = Spot(name); if (p != null) return new Item { Kind = "画面", Name = name, Box = new Rectangle(p.Value.X - 1, p.Value.Y - 1, 2, 2) }; }
                 if (Clock.Ms - t > ms) return null;
-                Thread.Sleep(120);
+                Nap.Till(120);
             }
         }
 
         /// <summary>Waits for some words to show up. Gives up early once nothing has moved for a while and no program is busy, because then waiting longer would not bring them.</summary>
         /// <summary>Whether nothing has moved for a while. A program that was too busy to answer stands still as well, so it gets more time once it is back.</summary>
+        bool Still6(long since, int ms) { return Rested(eye.Told ? Math.Min(since, Math.Max(Hand.At, Math.Max(eye.MovedAt, opened6))) : since, ms); }       // nothing has moved since the last press, and that is long enough ago
+        long opened6;       // when a program or a page was opened last
         bool Rested(long since, int ms) { bool tired = reader.TiredAt > since; return Clock.Ms - Math.Max(Math.Max(since, eye.MovedAt), tired ? reader.TiredAt : 0) > (tired ? Math.Max(ms, 7000) : ms); }
 
         bool Appears(string text, int ms, int still, HashSet<IntPtr> stale)
         {
-            bool asked = false; akin = null; string want = Key(text), app = Apps.Exe(text), had = null, code = want.Length == 1 && want[0] > 127 ? "u+" + ((int)want[0]).ToString("x4") : null; long t = Clock.Ms, since = t; bool below = false;       // code: a single sign may be named by its number
+            spared8 = false; bool asked = false; akin = null; string want = Key(text), app = Apps.Exe(text), had = null, code = want.Length == 1 && want[0] > 127 ? "u+" + ((int)want[0]).ToString("x4") : null; long t = Clock.Ms, since = t; bool below = false;       // code: a single sign may be named by its number
             while (true)
             {
-                if (app != null && string.Equals(Windows.Describe(Native.GetForegroundWindow()).App, app, StringComparison.OrdinalIgnoreCase)) return true;
+                if (Enough8 != null && Enough8()) { spared8 = true; return false; } if (app != null && string.Equals(Windows.Describe(Native.GetForegroundWindow()).App, app, StringComparison.OrdinalIgnoreCase)) return true;
                 IntPtr front = Native.GetForegroundWindow(); var win = Windows.Describe(front); bool web = Web(win); if (Windows.All().Any(w => (w.Handle == front || !stale.Contains(w.Handle)) && Key(w.Title).Contains(want)) && (!web || reader.Page(front) > 0 && !Turning(win))) return true;
                 var s = reader.Read(1200); if (web ? Says(win, want, s) : s.Items.Any(i => Key(i.Name).Contains(want) || Key(i.Value).Contains(want) || code != null && Key(i.Name).Contains(code)) || Rows.Has(front, i => Fit(i, want, false))) return true;
                 string now = string.Join("\n", s.Items.Select(i => i.Kind + Regex.Replace(i.Name, @"\d[\d.,:%]*", "#"))); if (now != had || s.Items.Count < 5) { had = now; since = Clock.Ms; }       // a running graph or clock moves all the time and brings nothing new
                 if (Clock.Ms - t > 350 && !below) { below = true; int into = web ? reader.Into(text.Trim()) : -2; if (into == 1 || into == -2 && reader.Reveal(i => Fit(i, want, true))) { eye.Settle(eye.Latest, 200, 110, 900); return true; } }      // there already, only out of view
                 excuse = web ? Working(win, s) ?? (Turning(win) ? "网页一直在加载" : null) : null; if (Clock.Ms - t > ms || !(excuse != null && Clock.Ms - t < (s.Items.Count > 14 ? 11000 : ms)) && (Rested(web ? Math.Max(t, since) : t, still) || Clock.Ms - Math.Max(since, Math.Min(reader.TiredAt, t + 5000)) > 3 * still) && (!Windows.Busy() || Clock.Ms - t > 9000)) return false;
                 if (!asked && !web && Clock.Ms - t > 500 && s.Items.Count > 5) { asked = true; var group = same.FirstOrDefault(g => g.Contains(want)); if (group != null) { akin = s.Items.Select(i => Bald(i.Name).TrimEnd(':', '：')).FirstOrDefault(n => group.Contains(Key(n))); if (akin != null) return true; } }
-                Thread.Sleep(100);
+                Nap.Till(100);
             }
         }
 
         string akin;        // the word that was there in place of the one waited for
+        public Func<bool> Enough8; bool spared8;       // Enough8: somebody knows by now how to go on without it
 
         /// <summary>A browser that asks something in one window (leave this page?) lets nobody use any other window of its own until that has been answered. The words of the question, or null. It takes no time when nothing is being asked.</summary>
         string Barred9()
         {
             Func<Win, bool> stands = x => x.Popup && x.Title.Length > 0 && browsers.Contains(x.App) && Root9(x.Handle) != x.Handle && strangers.Contains(Root9(x.Handle)); var asks = Windows.All().Where(stands).ToList(); if (asks.Count == 0) return null;
-            for (int i = 0; i < 6; i++, Thread.Sleep(110))
+            for (int i = 0; i < 6; i++, Nap.For(110))
             {
                 IntPtr f = Native.GetForegroundWindow(), top = Root9(f); if (top == ours9 || !strangers.Contains(top)) continue; if (top != f) { var w = Windows.Describe(f); if (browsers.Contains(w.App)) return w.Title.Length > 0 ? w.Title : "一个提示"; }
                 string app = ours9 == IntPtr.Zero ? "" : Windows.Describe(ours9).App; var q = asks.FirstOrDefault(x => string.Equals(x.App, app, StringComparison.OrdinalIgnoreCase)); if (i == 5 && q != null) return q.Title;       // the new window does not come forward at all
@@ -1788,7 +1875,8 @@ namespace Yanzi
         }
 
         /// <summary>Whether a folder window has got as far as showing the folder, or has the file selected that it was opened for.</summary>
-        static bool Listed(IntPtr window, string path)
+        static bool Listed(IntPtr window, string path) { return Folder.Within(450, false, () => Listed8(window, path)); }
+        static bool Listed8(IntPtr window, string path)
         {
             try
             {
@@ -1807,15 +1895,15 @@ namespace Yanzi
 
         void Open(string what, Frame before)
         {
-            var begun8 = DateTime.Now; barred9 = null; var old = new HashSet<IntPtr>(Windows.All().Select(w => w.Handle)); IntPtr front = Native.GetForegroundWindow(); Hand.Nudge(); apps.Start(what); long t = Clock.Ms, since = 0; IntPtr late = IntPtr.Zero; string tail = "", exe = Apps.Exe(what); Func<bool> other = () => exe != null && !string.Equals(Windows.Describe(Native.GetForegroundWindow()).App, exe, StringComparison.OrdinalIgnoreCase);
+            var begun8 = DateTime.Now; barred9 = null; var old = new HashSet<IntPtr>(Windows.All().Select(w => w.Handle)); IntPtr front = Native.GetForegroundWindow(); Hand.Nudge(); long go = Clock.Ms; opened6 = go; apps.Start(what); opened6 = Clock.Ms; long t = Clock.Ms, since = 0; IntPtr late = IntPtr.Zero; string tail = "", exe = Apps.Exe(what); Func<bool> other = () => exe != null && !string.Equals(Windows.Describe(Native.GetForegroundWindow()).App, exe, StringComparison.OrdinalIgnoreCase);
             var path = Regex.Match(what, @"[a-zA-Z]:\\.*$"); if (path.Success) { tail = Key(path.Value.TrimEnd('\\', '"', '」').Split('\\').Last()); Undo.Watch(path.Value.Trim().TrimEnd('"', '」')); }
             while (Clock.Ms - t < 9000)
             {
-                if (Clock.Ms - t > 2200 && Handed != null && Handed()) return; Thread.Sleep(40); IntPtr now = Native.GetForegroundWindow();
+                if (Clock.Ms - t > 2200 && Handed != null && Handed()) return; Nap.Till(40); IntPtr now = Native.GetForegroundWindow();
                 if (now != front && now != IntPtr.Zero && Windows.Shown(now)) { var w = Windows.Describe(now); if (!w.Popup && !Windows.Bar(w) && !Windows.Shell(w) && !Windows.Notice(w) && w.App != "yanzi" && !(Clock.Ms - t < 2500 && old.Contains(now) && other())) break; }       /* a window of another program that was open before only came forward because the one above it went away */
                 var made = Windows.All().FirstOrDefault(w => !old.Contains(w.Handle) && !w.Popup && w.Title.Length > 0 && w.App != "yanzi");
                 if (made != null) { if (late != made.Handle) { late = made.Handle; since = Clock.Ms; } else if (Clock.Ms - since > 300) { Windows.Raise(late); break; } }      // opened behind another window
-                else if (Clock.Ms - t > 900 && Eye.Diff(before, eye.Latest).Cells > 6 && eye.Latest.Moved == 0 && !other()) break;        // an open window took it, such as a new browser tab. Anything else that moved meanwhile was not it
+                else if (Clock.Ms - t > 900 && Eye.Diff(before, eye.Latest).Cells > 6 && Clock.Ms - eye.MovedAt > 60 && !other()) break;        // an open window took it, such as a new browser tab. Anything else that moved meanwhile was not it
                 else if (Clock.Ms - t > 700 && !what.Contains("://"))     // it was open already
                 {
                     string name = tail.Length > 0 ? tail : Key(what); bool settings = what.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase);
@@ -1825,15 +1913,15 @@ namespace Yanzi
                 }
             }
             if (Clock.Ms - t >= 9000 && (Eye.Diff(before, eye.Latest).Cells <= 6 || late == IntPtr.Zero && Windows.Shell(Windows.Describe(Native.GetForegroundWindow())))) throw new Miss("「" + what + "」没有打开窗口"); Action front2 = () => { if (!Windows.Notice(Windows.Describe(Native.GetForegroundWindow()))) return; if (late == IntPtr.Zero) late = Windows.All().Where(w => !old.Contains(w.Handle) && !w.Popup && w.Title.Length > 0 && w.App != "yanzi").Select(w => w.Handle).FirstOrDefault(); if (late != IntPtr.Zero && Windows.Raise(late)) used = late; }; front2();
-            if (Handed != null && Handed()) { Adopt(front, what); return; } Func<bool> under = () => { IntPtr f = Native.GetForegroundWindow(); if (f == late) return false; if (Windows.Describe(f).Pid != Windows.Describe(late).Pid) return true; f = Root9(f); return f != late && old.Contains(f); }; for (long s = Clock.Ms; late != IntPtr.Zero && Windows.Shown(late) && under(); Thread.Sleep(120)) if (Windows.Raise(late)) break; else if (Clock.Ms - s > 400 && what.Contains("://")) { ours9 = Root9(late); barred9 = Barred9(); if (barred9 != null) return; } else if (Clock.Ms - s > 2500) throw new Miss("「" + what + "」的窗口开了，但还在后面，用 switch 「" + Yanzi.Scene.Cut(Windows.Describe(late).Title, 40) + "」把它放到前面");
+            if (Handed != null && Handed()) { Adopt(front, what); return; } Func<bool> under = () => { IntPtr f = Native.GetForegroundWindow(); if (f == late) return false; if (Windows.Describe(f).Pid != Windows.Describe(late).Pid) return true; f = Root9(f); return f != late && old.Contains(f); }; for (long s = Clock.Ms; late != IntPtr.Zero && Windows.Shown(late) && under(); Nap.For(120)) if (Windows.Raise(late)) break; else if (Clock.Ms - s > 400 && what.Contains("://")) { ours9 = Root9(late); barred9 = Barred9(); if (barred9 != null) return; } else if (Clock.Ms - s > 2500) throw new Miss("「" + what + "」的窗口开了，但还在后面，用 switch 「" + Yanzi.Scene.Cut(Windows.Describe(late).Title, 40) + "」把它放到前面");
             if (Clock.Ms - t >= 9000 && late == IntPtr.Zero && other() && Native.GetForegroundWindow() == front) throw new Miss("「" + what + "」没有打开窗口"); Adopt(front, what); if (late != IntPtr.Zero && Windows.Shown(late)) ours9 = Root9(late); else { IntPtr top = Root9(Native.GetForegroundWindow()); if (!strangers.Contains(top)) ours9 = top; }
             long up = Clock.Ms; var here = Windows.Describe(Native.GetForegroundWindow()); bool known = false;
-            if (here.Class == "CabinetWClass") for (long s = Clock.Ms; !known && Clock.Ms - s < 2000; Thread.Sleep(30)) known = Listed(here.Handle, path.Success ? path.Value.Trim('"', '」', ' ') : "");
-            else if (here.Class == "Notepad" && (tail.Length == 0 || blank != null && what.EndsWith(blank, StringComparison.OrdinalIgnoreCase))) for (long s = Clock.Ms; !known && Clock.Ms - s < 700; Thread.Sleep(15)) known = SaveAs.Writes(here.Handle);
-            if (known) eye.Settle(eye.Latest, 100, 70, 1500); else eye.Settle(eye.Latest, 220, 150, 3500); long quiet = Clock.Ms;
+            if (here.Class == "CabinetWClass") for (long s = Clock.Ms; !known && Clock.Ms - s < 2000; Nap.Till(30)) known = Listed(here.Handle, path.Success ? path.Value.Trim('"', '」', ' ') : "");
+            else if (here.Class == "Notepad" && (tail.Length == 0 || blank != null && what.EndsWith(blank, StringComparison.OrdinalIgnoreCase))) for (long s = Clock.Ms; !known && Clock.Ms - s < 700; Nap.Till(15)) known = SaveAs.Writes(here.Handle);
+            eye.Rest(known ? 48 : 130, known ? 1500 : 3500); long quiet = Clock.Ms;
             // A splash screen is at rest too. Wait until there is something inside the window besides its frame.
-            for (long s = Clock.Ms; !known && Clock.Ms - s < 4000 && reader.Read(1200).Items.Count(i => i.Kind != "菜单项") <= 3; ) { front2(); Thread.Sleep(120); }
-            if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("open: window " + (up - t) + " quiet " + (quiet - up) + " read " + (Clock.Ms - quiet));
+            for (long s = Clock.Ms; !known && Clock.Ms - s < 4000 && reader.Read(1200).Items.Count(i => i.Kind != "菜单项") <= 3; ) { front2(); Nap.Till(120); }
+            if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("open: start " + (t - go) + " window " + (up - t) + " quiet " + (quiet - up) + " read " + (Clock.Ms - quiet));
         }
     }
 }

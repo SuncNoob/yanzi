@@ -113,6 +113,7 @@ namespace Yanzi
         readonly CUIAutomation8 uia;
         readonly IUIAutomationCacheRequest cache;
         readonly IUIAutomationCondition wanted, areas;
+        readonly IUIAutomationCacheRequest entire;       // a window with all that is in it, in one answer
         readonly IUIAutomationCacheRequest live; readonly IUIAutomationCondition away, unseen, below;
         static int screenW { get { return Native.GetSystemMetrics(0); } } static int screenH { get { return Native.GetSystemMetrics(1); } }
 
@@ -125,7 +126,7 @@ namespace Yanzi
             var two = (IUIAutomation2)uia; two.ConnectionTimeout = 1500; two.TransactionTimeout = 1500;
             cache = uia.CreateCacheRequest();
             foreach (var p in new[] { Name, Kind, Box, Enabled, Offscreen, Focus, Value, Toggle, Selected, Secret, ReadOnly }) cache.AddProperty(p);
-            cache.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
+            cache.AutomationElementMode = AutomationElementMode.AutomationElementMode_None; entire = uia.CreateCacheRequest(); foreach (var p in new[] { Name, Kind, Box, Enabled, Offscreen, Focus, Value, Toggle, Selected, Secret, ReadOnly }) entire.AddProperty(p); entire.AutomationElementMode = AutomationElementMode.AutomationElementMode_None; entire.TreeScope = TreeScope.TreeScope_Subtree;
             live = uia.CreateCacheRequest(); foreach (var p in new[] { Name, Kind, Box, Enabled, Offscreen, Focus, Value, Toggle, Selected, Secret, ReadOnly }) live.AddProperty(p);
             away = uia.CreateAndCondition(uia.CreateAndCondition(uia.CreatePropertyCondition(Offscreen, true), uia.CreatePropertyCondition(Enabled, true)), uia.CreateOrConditionFromArray(new[] { 50000, 50002, 50003, 50004, 50013 }.Select(k => uia.CreatePropertyCondition(Kind, k)).ToArray()));
             below = uia.CreateAndCondition(uia.CreatePropertyCondition(Offscreen, true), uia.CreateOrConditionFromArray(new[] { 50000, 50002, 50003, 50004, 50005, 50013, 50020 }.Select(k => uia.CreatePropertyCondition(Kind, k)).ToArray()));
@@ -190,8 +191,13 @@ namespace Yanzi
         public void Rest(int lag = 0) { IntPtr h = Native.GetForegroundWindow(); if (Managed(Windows.Describe(h)) || Rows.In(h).Count > 0) Windows.Calm(h, 40000, lag); }
 
         /// <summary>Reads the front window and whatever pops up over it. Keeps to the budget, so a frozen program gives a shorter list; a window that is known to answer slowly gets the time it needs.</summary>
-        bool Holds(bool wide) { var g = going; return g != null && g.Done.WaitOne(0) && !g.Live.Partial && g.Front == Native.GetForegroundWindow() && (!wide || g.Wide) && g.At > Hand.At && (g.Took > 900 && Clock.Ms - g.End < Math.Min(g.Took, 2500) || Clock.Ms - g.End < 260 && g.Live.Items.Count > 0 && Moved != null && Moved() < g.At - 40); }
+        bool Holds(bool wide) { var g = going; return g != null && g.Done.WaitOne(0) && !g.Live.Partial && g.Front == Native.GetForegroundWindow() && (!wide || g.Wide) && g.At > Hand.At && (g.Took > (Paged8(g) ? 900 : 240) && Clock.Ms - g.End < Math.Min(g.Took, 2500) || g.Live.Items.Count > 0 && Moved != null && Moved() < g.At - 40 && (Clock.Ms - g.End < 260 || Clock.Ms - g.End < 4000 && Pulse.Near < g.At)); }
+        /// <summary>A web page may bring in what is waited for at any moment. Any other window that takes long to read, and has not been touched since, is left alone for as long as the reading took.</summary>
+        static bool Paged8(Going g) { var f = g.Live.Front; return f == null || f.Class.StartsWith("Chrome_WidgetWin", StringComparison.Ordinal) || f.Class == "MozillaWindowClass"; }
         public Func<long> Moved;        // when the picture changed last. While it stands still, what was read a moment ago still holds
+
+        /// <summary>How long it took to read the window in front the last time.</summary>
+        public int Lasts8 { get { int ms; lock (turn) return took.TryGetValue(Native.GetForegroundWindow(), out ms) ? ms : 0; } }
 
         /// <summary>Waits for a reading, but no longer than its window stays in front.</summary>
         static bool Await1(Going g, int ms)
@@ -199,12 +205,22 @@ namespace Yanzi
             for (long t = Clock.Ms; ; ) { long left = ms - (Clock.Ms - t); if (g.Done.WaitOne((int)Math.Max(0, Math.Min(left, 80)))) return true; if (left <= 80 || Native.GetForegroundWindow() != g.Front) return g.Done.WaitOne(0); }
         }
 
-        public Scene Read(int budget, bool wide = false, bool second = false)       // wide: also what the page holds out of view. second: the window changed during the first try
+        /// <summary>A program that is asked again the moment it has answered gets nothing else done, and what is waited for comes later.</summary>
+        void Breath() { Going g; lock (turn) g = going; if (g == null || !g.Done.WaitOne(0) || g.Front != Native.GetForegroundWindow() || g.At <= Hand.At) return; int more = Math.Min(60, g.Took / 3) - (int)(Clock.Ms - g.End); if (more > 0) Nap.For(more); }
+
+        /// <summary>Starts to read what is in front, while something else is still being done. Whoever wants it next finds it ready, or half done.</summary>
+        public void Ahead(bool wide)
+        {
+            if (Dry.Page != null) return; IntPtr front = Native.GetForegroundWindow(); lock (turn) { if (Holds(wide) || tired == front || going != null && !going.Done.WaitOne(0) && going.Front == front && going.At > Hand.At && (!wide || going.Wide)) return; } if (Deaf(front) || Rows.In(front).Count > 0 || Managed(Windows.Describe(front))) return; ThreadPool.QueueUserWorkItem(delegate { try { Read(900, wide, true); } catch (Exception e) { System.Diagnostics.Trace.WriteLine("ahead: " + e.Message); } });
+        }
+
+        public Scene Read(int budget, bool wide = false) { return Meter.In('t', () => Read(budget, wide, false)); }
+        Scene Read(int budget, bool wide, bool second)       // wide: also what the page holds out of view. second: the window changed during the first try
         {
             if (Dry.Page != null) return new Scene { Front = Dry.Front(Native.GetForegroundWindow()) };
             // Every question is answered by the program itself. One that is still loading gets no further when it is asked without a pause.
             // A slow window that has just been read, and nothing has been done to it since then: what it said still holds. Asking again would take seconds.
-            var plainly = Plainly1(); if (plainly != null) return plainly; bool held; lock (turn) held = Holds(wide); if (!held) Rest(); for (; !held && tired == Native.GetForegroundWindow() && Clock.Ms - tiredAt < 10000 && Clock.Ms - over < pause; ) Thread.Sleep(30);
+            var plainly = Plainly1(); if (plainly != null) return plainly; bool held; lock (turn) held = Holds(wide); if (!held) Rest(); for (; !held && tired == Native.GetForegroundWindow() && Clock.Ms - tiredAt < 10000 && Clock.Ms - over < pause; ) Nap.For(30); if (!held) Breath();
             long t = Clock.Ms; Going g; bool fresh = false; int needs;
             lock (turn)
             {
@@ -250,6 +266,11 @@ namespace Yanzi
 
         void Fill(Scene s, bool wide)
         {
+            whole8 = null; whole8In = IntPtr.Zero; try { Fill8(s, wide); } finally { whole8 = null; whole8In = IntPtr.Zero; }
+        }
+        readonly Dictionary<IntPtr, KeyValuePair<Rectangle, long>> hollow = new Dictionary<IntPtr, KeyValuePair<Rectangle, long>>();       // little windows that lie over the one in front and have nothing in them, such as a shadow or a gadget
+        void Fill8(Scene s, bool wide)
+        {
             var all = Windows.All(); IntPtr front = Native.GetForegroundWindow(); var pick = new List<Win>(); Win main = null;
             foreach (var w in all) if (w.Handle == front) main = w;
             if (main == null || main.App == "yanzi") main = all.FirstOrDefault(w => w.App != "yanzi" && !w.Popup && !Windows.Bar(w)) ?? new Win { Title = "", Class = "", App = "" };
@@ -268,7 +289,9 @@ namespace Yanzi
             if (!Mine(main)) { lock (s) s.Private = true; return; }
             foreach (var w in pick)
             {
+                KeyValuePair<Rectangle, long> none; if (w.Handle != main.Handle) lock (hollow) if (hollow.TryGetValue(w.Handle, out none) && none.Key == w.Box && Clock.Ms - none.Value < 3000 && Pulse.Near < none.Value) continue;
                 var found = Window(w, some => { lock (s) s.Items.AddRange(some.Where(i => !s.Items.Any(o => o.Kind == i.Kind && o.Name == i.Name && o.Box == i.Box)).ToList()); });
+                if (w.Handle != main.Handle) lock (hollow) { if (hollow.Count > 60) hollow.Clear(); if (found.Count == 0) hollow[w.Handle] = new KeyValuePair<Rectangle, long>(w.Box, Clock.Ms); else hollow.Remove(w.Handle); }
                 lock (s) s.Items.AddRange(found.Where(i => !s.Items.Any(o => o.Kind == i.Kind && o.Name == i.Name && o.Box == i.Box)).ToList());
             }
             lock (s) { var lists = s.Items.Where(i => i.Kind == "下拉框").ToList(); if (lists.Count > 0) s.Items.RemoveAll(i => i.Kind == "按钮" && !i.Focused && lists.Any(l => l.Box.Contains(i.Box) && i.Box.Width < 60 && i.Box.Width * 2 < l.Box.Width)); }       // the small arrow of a list box is called "open" too, and is nothing of its own
@@ -291,6 +314,7 @@ namespace Yanzi
         /// <summary>Words and fields that exist in a window although it is too small to show them.</summary>
         List<Item> Cut(IntPtr window)
         {
+            var all8 = whole8In == window ? whole8 : null; if (all8 != null) return all8.Hidden.Where(e => e.CachedControlType == 50004 || e.CachedControlType == 50020).Take(600).Select(e => Make(e, window)).Where(i => !i.Password && i.Box.Width > 0).ToList();
             try
             {
                 var found = uia.ElementFromHandle(window).FindAllBuildCache(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Offscreen, true), uia.CreateOrCondition(uia.CreatePropertyCondition(Kind, 50004), uia.CreatePropertyCondition(Kind, 50020))), cache);
@@ -313,7 +337,11 @@ namespace Yanzi
         /// <summary>Fields and buttons of the page that are further down or up, so that nobody has to scroll to learn of them.</summary>
         public List<Item> Away(Win w, bool web)
         {
-            var o = new List<Item>(); if (!web && Endless(w.Handle)) return o;
+            var o = new List<Item>(); if (!web && Endless(w.Handle)) return o; var all8 = !web && whole8In == w.Handle ? whole8 : null;
+            if (all8 != null)
+            {
+                foreach (var e in all8.Hidden.Where(e => below8.Contains(e.CachedControlType)).Take(300)) { if (o.Count >= 44) break; var it = Make(e, w.Handle); if (it.Name.Length > 0 && !noise.Contains(it.Name) && !o.Any(x => x.Kind == it.Kind && x.Name == it.Name)) o.Add(it); } return o;
+            }
             try
             {
                 var page = uia.ElementFromHandle(w.Handle); if (web) page = page.FindFirst(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Kind, 50030), uia.CreatePropertyCondition(Offscreen, false))); if (page == null) return o;
@@ -324,6 +352,7 @@ namespace Yanzi
             return o;
         }
 
+        static readonly int[] below8 = { 50000, 50002, 50003, 50004, 50005, 50013, 50020 };
         /// <summary>How many things out of view fit. Nothing is scrolled.</summary>
         public int Beyond(Func<Item, bool> fit)
         {
@@ -352,7 +381,7 @@ namespace Yanzi
                 var page = uia.ElementFromHandle(front).FindFirst(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Kind, 50030), uia.CreatePropertyCondition(Offscreen, false))); if (page == null) return null; var found = page.FindAllBuildCache(TreeScope.TreeScope_Descendants, uia.CreatePropertyCondition(Kind, 50004), live); IUIAutomationElement best = null; Item it = null; int most = 44;
                 for (int i = 0; i < Math.Min(found.Length, 300); i++) { var e = found.GetElement(i); var x = Make(e, front); int f = x.Disabled || x.Fixed ? 0 : fit(x); if (f > most) { most = f; best = e; it = x; } } if (best == null) return null;
                 var r = page.CurrentBoundingRectangle; var sheet = Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom); var go = best.GetCurrentPattern(10017) as IUIAutomationScrollItemPattern; if (go != null && !sheet.Contains(it.Center)) go.ScrollIntoView(); Rectangle was = Rectangle.Empty;
-                for (long t = Clock.Ms; Clock.Ms - t < 1500; Thread.Sleep(70)) { var b = best.CurrentBoundingRectangle; it.Box = Rectangle.FromLTRB(b.left, b.top, b.right, b.bottom); if (it.Box == was && it.Box.Width > 0) break; was = it.Box; }       // a page may glide there
+                for (long t = Clock.Ms; Clock.Ms - t < 1500; Nap.For(70)) { var b = best.CurrentBoundingRectangle; it.Box = Rectangle.FromLTRB(b.left, b.top, b.right, b.bottom); if (it.Box == was && it.Box.Width > 0) break; was = it.Box; }       // a page may glide there
                 it.Box = Rectangle.Intersect(it.Box, sheet); return it.Box.Width > 4 && it.Box.Height > 4 ? it : null;
             }, null, 4000);
         }
@@ -415,6 +444,12 @@ namespace Yanzi
             }, null);
         }
 
+        /// <summary>Whether what lies there unfolds into more of the same, and is closed just now.</summary>
+        public bool Folds(System.Drawing.Point p)
+        {
+            return Ask1<object>(() => { var e = uia.ElementFromPoint(new tagPOINT { x = p.X, y = p.Y }); for (int up = 0; e != null && up < 3; up++) { if (Equals(e.GetCurrentPropertyValue(30028), true)) return Convert.ToInt32(e.GetCurrentPropertyValue(30070)) == 0; e = uia.RawViewWalker.GetParentElement(e); } return false; }, false) as bool? == true;
+        }
+
         static IntPtr Tree(IntPtr window)
         {
             IntPtr tree = IntPtr.Zero; Native.EnumChildWindows(window, delegate(IntPtr h, IntPtr l) { var s = new System.Text.StringBuilder(128); Native.GetClassName(h, s, 128); if (s.ToString().IndexOf("SysTreeView32", StringComparison.OrdinalIgnoreCase) >= 0 && Native.IsWindowVisible(h)) tree = h; return tree == IntPtr.Zero; }, IntPtr.Zero); return tree;
@@ -432,7 +467,7 @@ namespace Yanzi
             for (int k = 0; k < path.Length; k++)
             {
                 string want = key(path[k]); IUIAutomationElement hit = null; var names = new List<string>(); bool self = k == 0 && path.Length > 1 && key(Windows.Describe(front).Title).Contains(want);       // 设备管理器 > 网络适配器: the first name is that of the program, and the tree starts with something else
-                for (long t = Clock.Ms; hit == null && Clock.Ms - t < (self && names.Count > 0 ? 400 : names.Count == 0 && at != null && k == path.Length - 1 ? 1300 : 2500); Thread.Sleep(70))
+                for (long t = Clock.Ms; hit == null && Clock.Ms - t < (self && names.Count > 0 ? 400 : names.Count == 0 && at != null && k == path.Length - 1 ? 1300 : 2500); Nap.For(70))
                 {
                     names.Clear(); int best = 0; var found = at == null ? top.FindAll(TreeScope.TreeScope_Descendants, only) : at.FindAll(TreeScope.TreeScope_Children, only);
                     for (int i = 0; i < Math.Min(found.Length, 3000); i++) { var e = found.GetElement(i); string n = e.CurrentName ?? "", x = key(n); names.Add(n); int fit = x == want ? 3 : x.StartsWith(want, StringComparison.Ordinal) ? 2 : 0; if (fit > best) { best = fit; hit = e; } }
@@ -454,7 +489,7 @@ namespace Yanzi
             try
             {
                 var fold = twig.GetCurrentPattern(10005) as IUIAutomationExpandCollapsePattern; if (fold == null || fold.CurrentExpandCollapseState == ExpandCollapseState.ExpandCollapseState_LeafNode) return o; if (fold.CurrentExpandCollapseState != ExpandCollapseState.ExpandCollapseState_Expanded) fold.Expand(); int had = -1;
-                for (long t = Clock.Ms; Clock.Ms - t < 1500; Thread.Sleep(80)) { var found = twig.FindAll(TreeScope.TreeScope_Children, uia.CreatePropertyCondition(Kind, 50024)); if (found.Length > 0 && found.Length == had) { for (int i = 0; i < Math.Min(found.Length, 2000); i++) { string n = (found.GetElement(i).CurrentName ?? "").Trim(); if (n.Length > 0) o.Add(n); } return o; } had = found.Length; }
+                for (long t = Clock.Ms; Clock.Ms - t < 1500; Nap.For(80)) { var found = twig.FindAll(TreeScope.TreeScope_Children, uia.CreatePropertyCondition(Kind, 50024)); if (found.Length > 0 && found.Length == had) { for (int i = 0; i < Math.Min(found.Length, 2000); i++) { string n = (found.GetElement(i).CurrentName ?? "").Trim(); if (n.Length > 0) o.Add(n); } return o; } had = found.Length; }
             }
             catch (System.Runtime.InteropServices.COMException) { o.Clear(); } return o;
         }
@@ -466,7 +501,8 @@ namespace Yanzi
             catch (System.Runtime.InteropServices.COMException) { return false; } catch (UnauthorizedAccessException) { return false; } catch (InvalidOperationException) { return false; }
         }
 
-        public Item Focused()
+        public Item Focused() { return Meter.In('t', () => Focused7()); }
+        Item Focused7()
         {
             if (Dry.Page != null) return Dry.Focus();
             var got = Ask1<Item>(() => { var e = uia.GetFocusedElementBuildCache(cache); return e == null ? null : Make(e, IntPtr.Zero); }, null, 2500); IntPtr front = Native.GetForegroundWindow();
@@ -502,7 +538,7 @@ namespace Yanzi
                     if (breaks > 0) r.MoveEndpointByUnit(TextPatternRangeEndpoint.TextPatternRangeEndpoint_End, TextUnit.TextUnit_Character, breaks);
                     try { p.SetFocus(); } catch (System.Runtime.InteropServices.COMException) { }
                     string got = r.GetText(400); r.ScrollIntoView(1); r.Select();
-                    for (int k = 0; k < 12; k++) { var now = text.GetSelection(); if (now != null && now.Length > 0 && now.GetElement(0).GetText(400) == got) return got; Thread.Sleep(20); }
+                    for (int k = 0; k < 12; k++) { var now = text.GetSelection(); if (now != null && now.Length > 0 && now.GetElement(0).GetText(400) == got) return got; Nap.For(20); }
                     if (p.CurrentControlType == 50030 && p.CurrentClassName.Contains("Edit")) return got;
                 }
                 catch (Exception e) { if (!Theirs(e)) throw; }       // the pages of Settings do not know how to look for words in a text
@@ -513,7 +549,8 @@ namespace Yanzi
         public long WokenAt = -9999;
 
         /// <summary>A browser puts off telling what is on a page while something there is still loading. When the focus moves it catches up, without anything on the page being touched. A field that has the cursor gets it back.</summary>
-        public bool Wake(IntPtr h)
+        public bool Wake(IntPtr h) { return Meter.In('t', () => Wake7(h)); }
+        bool Wake7(IntPtr h)
         {
             try
             {
@@ -526,16 +563,18 @@ namespace Yanzi
 
         /// <summary>How many letters the page in a browser holds so far, up to a thousand. -1 when there is no page yet.</summary>
         public int Page(IntPtr h) { double view; return Page(h, out view); }
+        public int Page(IntPtr h, out double view) { long t = Clock.Ms; int n = Page7(h, out view); Meter.Add('t', t, Clock.Ms); return n; }
 
         /// <summary>view: how much of the page the window shows, 1 for all of it. A page of many screens with hardly a word on it has not been handed over yet.</summary>
-        public int Page(IntPtr h, out double view)
+        int Page7(IntPtr h, out double view)
         {
             view = 1; try { var page = uia.ElementFromHandle(h).FindFirst(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Kind, 50030), uia.CreatePropertyCondition(Offscreen, false))); if (page == null) return -1; var roll = page.GetCurrentPattern(10004) as IUIAutomationScrollPattern; if (roll != null && roll.CurrentVerticallyScrollable != 0 && roll.CurrentVerticalViewSize > 0) view = roll.CurrentVerticalViewSize / 100; var t = page.GetCurrentPattern(10014) as IUIAutomationTextPattern; return t == null ? 0 : t.DocumentRange.GetText(1000).Trim().Length; }
             catch (System.Runtime.InteropServices.COMException) { return -1; }
         }
 
         /// <summary>All the text of the document in front, including what is scrolled out of view. null when the program does not offer it.</summary>
-        public string Whole(int most)
+        public string Whole(int most) { return Meter.In('t', () => Whole7(most)); }
+        string Whole7(int most)
         {
             if (Dry.Page != null) return Dry.Page.Text;
             if (Endless(Native.GetForegroundWindow())) return null;
@@ -569,7 +608,8 @@ namespace Yanzi
         }
 
         /// <summary>Every table in the front window, row by row, including the rows that are scrolled out of view.</summary>
-        public List<List<string[]>> Grids()
+        public List<List<string[]>> Grids() { return Meter.In('t', () => Grids7()); }
+        List<List<string[]>> Grids7()
         {
             if (Dry.Page != null) return new List<List<string[]>>();
             var o = Rows.In(Native.GetForegroundWindow()).Select(Rows.Table).Where(t => t.Count > 1).ToList(); if (o.Count > 0 || Endless(Native.GetForegroundWindow())) return o; var ask = uia.CreateCacheRequest(); foreach (var p in new[] { Name, Value, GridRow, GridColumn }) ask.AddProperty(p); ask.AutomationElementMode = AutomationElementMode.AutomationElementMode_None;
@@ -640,6 +680,19 @@ namespace Yanzi
             catch (System.Runtime.InteropServices.COMException) { } return null;
         }
 
+        static readonly Regex parted8 = new Regex(@"\s[-–—|·_]\s|[_|]");
+        /// <summary>For a page that marks no heading at all: the line on it that its title begins with, or, when the title is no more than a name, the title itself. Null when the title has the name of the site in it and no line of the page tells where that begins.</summary>
+        public string Titled8(out bool shown)
+        {
+            shown = false; try
+            {
+                var page = uia.ElementFromHandle(Native.GetForegroundWindow()).FindFirst(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Kind, 50030), uia.CreatePropertyCondition(Offscreen, false))); if (page == null) return null; string title = System.Text.RegularExpressions.Regex.Replace(page.CurrentName ?? "", @"\s+", " ").Trim(); if (title.Length < 2 || title.Length > 200) return null;
+                Func<string, string> bare = x => System.Text.RegularExpressions.Regex.Replace(x, @"[\s\p{P}\p{S}]+", "").ToLowerInvariant(); string of = bare(title); var line = Read(900).Items.Where(i => i.Words && i.Name.Length > 3 && bare(i.Name).Length > 3 && of.StartsWith(bare(i.Name), StringComparison.Ordinal)).OrderByDescending(i => i.Name.Length).FirstOrDefault(); if (line != null) { shown = true; return line.Name; }
+                return parted8.IsMatch(title) || title.Length > 60 ? null : title;
+            }
+            catch (System.Runtime.InteropServices.COMException) { return null; }
+        }
+
         static string Text(IUIAutomationElement e, int property) { return e.GetCachedPropertyValue(property) as string ?? ""; }
         static bool Yes(IUIAutomationElement e, int property) { object v = e.GetCachedPropertyValue(property); return v is bool && (bool)v; }
 
@@ -660,11 +713,36 @@ namespace Yanzi
             return o.ToString();
         }
 
+        sealed class Whole8 { public List<IUIAutomationElement> Seen = new List<IUIAutomationElement>(), Areas = new List<IUIAutomationElement>(), Hidden = new List<IUIAutomationElement>(); }
+        static readonly HashSet<string> vast = new HashSet<string>(StringComparer.OrdinalIgnoreCase);       // programs whose windows hold so much that it takes long to hand over all of it. They are asked for what can be seen only
+
+        /// <summary>
+        /// All that is in a window, with one question. Four questions, for what can be seen, for the wide places, for what is out of view and for what is cut off, make the program go through everything four times.
+        /// Null when this window is better asked the other way.
+        /// </summary>
+        Whole8 Entire8(Win w)
+        {
+            if (browsers8.Contains(w.App)) return null; lock (vast) if (vast.Contains(w.App)) return null; long t = Clock.Ms; try
+            {
+                var top = uia.ElementFromHandleBuildCache(w.Handle, entire); if (top == null) return null; var o = new Whole8(); int n = 0; var way = new Stack<IUIAutomationElement>(); way.Push(top);
+                while (way.Count > 0)
+                {
+                    var e = way.Pop(); if (n++ > 0) { int kind = e.CachedControlType; bool away1 = e.CachedIsOffscreen != 0; if (kinds.ContainsKey(kind)) (away1 ? o.Hidden : o.Seen).Add(e); if (!away1 && (kind == 50026 || kind == 50033 || kind == 50025 || kind == 50006)) o.Areas.Add(e); }
+                    var kids = e.GetCachedChildren(); if (kids != null) for (int i = kids.Length - 1; i >= 0; i--) way.Push(kids.GetElement(i));
+                }
+                int ms = (int)(Clock.Ms - t); if (times) Console.WriteLine("    all in one " + ms + " ms, " + n + " things, " + o.Seen.Count + " to be seen"); if (ms > 900 || n > 4000) lock (vast) vast.Add(w.App); return o;
+            }
+            catch (System.Runtime.InteropServices.COMException) { if (Clock.Ms - t > 900) lock (vast) vast.Add(w.App); return null; }
+        }
+        static readonly HashSet<string> browsers8 = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "msedge", "chrome", "brave", "firefox" };
+        Whole8 whole8; IntPtr whole8In;       // of the window in front, for as long as this reading lasts
+
         List<Item> Window(Win w, Action<List<Item>> first)
         {
             var list = new List<Item>(); IUIAutomationElement root;
             try { root = uia.ElementFromHandle(w.Handle); } catch (System.Runtime.InteropServices.COMException) { return list; }
             if (root == null) return list; long t1 = Clock.Ms; var rows = Rows.In(w.Handle).Where(h => Managed(w) || Rows.Count(h) >= 8).ToList(); if (times && Clock.Ms - t1 > 60) Console.WriteLine("    lists " + (Clock.Ms - t1) + " ms"); if (rows.Count > 0 || Managed(w)) { Classic(root, w, rows, list, first); return list; }
+            var one = Entire8(w); if (one != null) { Take(one.Seen, w, list); if (one.Seen.Count > 8) { whole8 = one; whole8In = w.Handle; if (!plain.Contains(w.App)) Areas(one.Areas, w, list); return list; } list.Clear(); }
             var found = root.FindAllBuildCache(TreeScope.TreeScope_Descendants, wanted, cache); if (found == null) return list;
             Take(found, w, list);
             // After a menu has closed, some windows (Explorer among them) no longer lead to their own content from the top. Each child window still does.
@@ -701,12 +779,13 @@ namespace Yanzi
         static readonly HashSet<string> plain = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "msedge", "chrome", "brave", "firefox", "explorer", "notepad" };
 
         /// <summary>Large places a program draws itself, such as a canvas or a map: nothing in them to list, but the model has to know where they are.</summary>
-        void Areas(IUIAutomationElement root, Win w, List<Item> list)
+        void Areas(IUIAutomationElement root, Win w, List<Item> list) { var found = root.FindAllBuildCache(TreeScope.TreeScope_Descendants, areas, cache); if (found != null) Areas(Each(found, 600), w, list); }
+        void Areas(List<IUIAutomationElement> found, Win w, List<Item> list)
         {
-            var found = root.FindAllBuildCache(TreeScope.TreeScope_Descendants, areas, cache); if (found == null) return; var keep = new List<Item>(); long whole = (long)w.Box.Width * w.Box.Height; bool paint = string.Equals(w.App, "mspaint", StringComparison.OrdinalIgnoreCase) && w.Class == "MSPaintApp" && !w.Popup;       // there a bar for fonts lies over the upper edge of the picture as soon as the text tool is chosen
-            for (int k = 0; k < Math.Min(found.Length, 600); k++)
+            var keep = new List<Item>(); long whole = (long)w.Box.Width * w.Box.Height; bool paint = string.Equals(w.App, "mspaint", StringComparison.OrdinalIgnoreCase) && w.Class == "MSPaintApp" && !w.Popup;       // there a bar for fonts lies over the upper edge of the picture as soon as the text tool is chosen
+            for (int k = 0; k < Math.Min(found.Count, 600); k++)
             {
-                var i = Make(found.GetElement(k), w.Handle); i.Box = Rectangle.Intersect(i.Box, Rectangle.Intersect(w.Box, new Rectangle(0, 0, screenW, screenH))); if ((long)i.Box.Width * i.Box.Height < whole / 7 || list.Count(o => i.Box.Contains(o.Center) && !(paint && i.Box.Height > w.Box.Height / 3 && o.Box.Bottom < i.Box.Y + Math.Max(96, i.Box.Height / 8))) > 2) continue;
+                var i = Make(found[k], w.Handle); i.Box = Rectangle.Intersect(i.Box, Rectangle.Intersect(w.Box, new Rectangle(0, 0, screenW, screenH))); if ((long)i.Box.Width * i.Box.Height < whole / 7 || list.Count(o => i.Box.Contains(o.Center) && !(paint && i.Box.Height > w.Box.Height / 3 && o.Box.Bottom < i.Box.Y + Math.Max(96, i.Box.Height / 8))) > 2) continue;
                 i.Kind = "区域"; i.Words = false; i.Value = ""; keep.RemoveAll(o => o.Box.Contains(i.Box)); if (!keep.Any(o => o.Box == i.Box || i.Box.Contains(o.Box))) keep.Add(i);
             }
             if (w.App == "mspaint") foreach (var i in keep) i.Box = Paper(i.Box, list); list.InsertRange(0, keep.Take(3));
@@ -723,12 +802,14 @@ namespace Yanzi
             return new Rectangle(place.X + Math.Max(0, place.Width - wide) / 2, place.Y + Math.Max(0, place.Height - high) / 2, Math.Min(wide, place.Width), Math.Min(high, place.Height));
         }
 
-        void Take(IUIAutomationElementArray found, Win w, List<Item> list)
+        static List<IUIAutomationElement> Each(IUIAutomationElementArray found, int most) { return Enumerable.Range(0, Math.Min(found.Length, most)).Select(k => found.GetElement(k)).ToList(); }
+        void Take(IUIAutomationElementArray found, Win w, List<Item> list) { Take(Each(found, 1500), w, list); }
+        void Take(List<IUIAutomationElement> found, Win w, List<Item> list)
         {
-            var view = Rectangle.Intersect(w.Box, new Rectangle(0, 0, screenW, screenH)); int n = Math.Min(found.Length, 1500);
+            var view = Rectangle.Intersect(w.Box, new Rectangle(0, 0, screenW, screenH)); int n = Math.Min(found.Count, 1500);
             for (int k = 0; k < n && list.Count < 260; k++)
             {
-                var i = Make(found.GetElement(k), w.Handle); var c = i.Center;
+                var i = Make(found[k], w.Handle); var c = i.Center;
                 if (i.Box.Width < 3 || i.Box.Height < 3 || !view.Contains(c)) continue;
                 bool field = i.Kind == "输入框" || i.Kind == "文档" || i.Kind == "下拉框" || i.Kind == "复选框" || i.Kind == "数字框";
                 if (i.Name.Length == 0 && !field || i.Kind == "按钮" && noise.Contains(i.Name)) continue;

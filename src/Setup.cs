@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 namespace Yanzi
 {
-    static class About { public const string Version = "1.0"; }
+    static class About { public const string Version = "1.1"; }
 
     /// <summary>Tries a gateway the way the work will use it: words for the large model, a picture for the fast one. What is wrong is said in words somebody can act on.</summary>
     static class Trial

@@ -27,7 +27,7 @@ namespace Yanzi
         public bool Wide { get { return all.Any(x => !x.List && x.Head.Length > 1); } }
         readonly List<string> found = new List<string>();       // everything the program has worked out or taken in this run: a later result does not make an earlier one a guess
         void Recall(string value) { if (string.IsNullOrEmpty(value) || value.Length > 4000 || found.Count > 0 && found[found.Count - 1] == value) return; found.Add(value); if (found.Count > 400) found.RemoveAt(0); }
-        public void Keep(string value) { Got.Clear(); Got[""] = value; many = false; written = null; Recall(value); }
+        public void Keep(string value, string name = null) { Got.Clear(); Got[""] = value; if (!string.IsNullOrEmpty(name)) Got[name] = value; many = false; written = null; Recall(value); }
         bool many;       // the last answer is one row with several columns, or several lines: which part is wanted has to be said
         readonly HashSet<string> manifold = new HashSet<string>();
 
@@ -55,7 +55,7 @@ namespace Yanzi
         }
 
         /// <summary>Several things taken at once: each has its name, and {结果} alone would be anyone's guess.</summary>
-        public void Several(string said) { Keep(said); many = true; }
+        public void Several(string said, IEnumerable<KeyValuePair<string, string>> each = null) { Keep(said); if (each != null) foreach (var e in each) if (e.Key.Length > 0) Got[e.Key] = e.Value; many = true; }
 
         /// <summary>The last answer gets a name of the model's own: get 设备名称 为 {名字}.</summary>
         public void Alias(string name) { taken[name] = new Dictionary<string, string>(Got); if (many) manifold.Add(name); else manifold.Remove(name); }
@@ -66,6 +66,13 @@ namespace Yanzi
             var s = all.Last(); string head = Nearest(s.Head, col), want = Clean(row); if (head == null) return null; int c = Array.IndexOf(s.Head, head); const StringComparison any = StringComparison.OrdinalIgnoreCase;
             var fit = s.Rows.Where(r => r.Any(x => string.Equals(x, want, any))).ToList(); if (fit.Count == 0) fit = s.Rows.Where(r => r.Any(x => x.IndexOf(want, any) >= 0)).ToList(); if (fit.Count == 0) return null;
             if (fit.Select(r => r[c]).Distinct().Count() > 1) throw new Miss("表格里有 " + fit.Count + " 行都有「" + want + "」，不知道要哪一行。先 read，再用 data rows where 挑出来"); return fit[0][c];
+        }
+
+        /// <summary>Every table that has a name, as it would be written into a file.</summary>
+        public Dictionary<string, string> Tables8()
+        {
+            Func<string, string> cell = x => { x = (x ?? "").Replace('⏎', ' '); return x.IndexOf(',') >= 0 || x.IndexOf('"') >= 0 || x.IndexOf('\n') >= 0 ? "\"" + x.Replace("\"", "\"\"") + "\"" : x; }; var o = new Dictionary<string, string>();
+            foreach (var t in all.ToList()) if (t.Called != null && !t.List && t.Head != null && t.Head.Length > 0 && t.Rows.Count > 0) o[t.Called] = string.Join("\n", new[] { t.Head }.Concat(t.Rows).Select(r => string.Join(",", r.Select(cell)))); return o;
         }
 
         /// <summary>A name the model gave something itself: note 版本=23H2, and {版本} from then on.</summary>
@@ -146,9 +153,13 @@ namespace Yanzi
             });
         }
 
+        static readonly Regex amount8 = new Regex(@"^(?<n>-?\d[\d.,]*)\s*(?<u>\p{L}{1,8})$");
+        /// <summary>{天数}天 with 299 天 in it: the unit stands there once, not twice.</summary>
+        internal static string Once8(string value, string after) { var m = amount8.Match(value.Trim()); return m.Success && after.StartsWith(m.Groups["u"].Value, StringComparison.OrdinalIgnoreCase) ? m.Groups["n"].Value : value; }
+
         public string Fill(string text)
         {
-            text = Nth4(text);
+            text = Nth4(text); string whole8 = text; text = Regex.Replace(text, @"\{\s*「?([^{}「」\n]{1,30}?)」?\s*\}(?=\p{L})", m => { string n8 = m.Groups[1].Value; if (!taken.ContainsKey(n8) || manifold.Contains(n8) || !taken[n8].ContainsKey("")) return m.Value; string v8 = taken[n8][""] ?? "", o8 = Once8(v8, whole8.Substring(m.Index + m.Length)); return o8 == v8 ? m.Value : o8; });
             text = Regex.Replace(text, @"\{\s*(?:回车|换行|另起一行|enter|newline|br|\\n)\s*\}", m => taken.ContainsKey(m.Value.Trim('{', '}', ' ')) ? m.Value : "⏎", RegexOptions.IgnoreCase);
             text = Regex.Replace(text, @"\{\s*(?:(?:结果|result)\s*[.．]\s*)?(?:表格|整张表|table|csv)\s*\}", m => { if (taken.ContainsKey("表格") || Got.ContainsKey("表格")) return m.Value; var s = all.LastOrDefault(x => !x.List) ?? all.LastOrDefault(); if (s == null) throw new Miss("还没有读过表格，先 read"); if (written == null && s.There != 0) throw new Miss(Size(s) + "，没读完，不能整张写出来"); return written ?? Write(s, Table(s).Select("", "[" + Nr + "]")); }, RegexOptions.IgnoreCase);
             text = Regex.Replace(text, @"\{\s*(?:结果|result)\s*(?:[.．:：的]\s*([^{}]*?))?\s*\}", m =>
@@ -556,12 +567,19 @@ namespace Yanzi
 
         Sheet only3;       // the table a question names itself. When the columns are not in it, another table that has them would give a wrong answer that looks right
 
+        static readonly Regex line8 = new Regex(@"(?<![\w\[])(?:整|每一?|这一?|该)?(?:行|行内容|行文字|文本|文字|内容|全文|line|row|text|content|value|值)(?=\s*(?:<>|>=|<=|=|<|>|不包含|包含|contains\b|(?:not\s+)?(?:like|in)\b))", RegexOptions.IgnoreCase);
+        /// <summary>行 != '删除这一行', of a text that is a table of one column: the lines themselves are meant, whatever that column is called.</summary>
+        static string Line8(DataTable t, string w)
+        {
+            var own = t.Columns.Cast<DataColumn>().Select(c => c.ColumnName).Where(Own).ToList(); if (own.Count != 1) return w; return Regex.Replace(w, "'[^']*'|[^']+", m => m.Value[0] == '\'' ? m.Value : line8.Replace(m.Value, x => string.Equals(x.Value, own[0], StringComparison.OrdinalIgnoreCase) ? x.Value : "[" + own[0] + "]"));
+        }
+
         static string Where(DataTable t, string w)
         {
             w = Regex.Replace(Regex.Replace(w, "[「」“”‘’\"]", "'"), "'[^']*'|[^']+", m =>       // what stands in quotes is left as it is
             {
                 if (m.Value[0] == '\'') return m.Value; string x = m.Value.Replace("！=", "<>").Replace("!=", "<>").Replace("≠", "<>").Replace("==", "=").Replace("＝", "=").Replace("≥", ">=").Replace("≤", "<=").Replace("＞", ">").Replace("＜", "<"); foreach (var say in told) x = Regex.Replace(x, "(?:" + say[0] + @")\s*(?=$|\d)", say[1] + " "); return Regex.Replace(Regex.Replace(x, @"\s*(&&|并且|而且|且)\s*", " AND "), @"\s*(\|\||或者|或)\s*", " OR ");
-            }); w = Full(t, w);
+            }); w = Full(t, w); w = Line8(t, w);
             var names = t.Columns.Cast<DataColumn>().Select(c => c.ColumnName).Where(Own).OrderByDescending(n => n.Length).ToList(); var o = new StringBuilder();
             for (int i = 0; i < w.Length; )
             {
@@ -725,21 +743,29 @@ namespace Yanzi
         /// <summary>data replace 2026/3/5 => 2026年3月5日, and the ways a model writes the same in its own words.</summary>
         string Swap(Match m)
         {
-            string from = m.Groups[1].Value.Trim(), to = m.Groups[2].Value.Trim(), name = null, text = Exact; bool alike = false; colOf = null; var k = Regex.Match(to, @"\s*[，,；;。]?\s*(?:并|再|然后)?(?:把)?(?:新的)?(?:结果|全文|内容|新内容|新的内容)?\s*(?:记?为|记?作|记成|记到|存为|存成|存到|存入|存回|保存为|保存到|写成|写回到?|写到|写入|放回|放进|放到|更新到?|叫做?|\bas\b|\binto\b|->|→|=>)\s*\{\s*([^{}]{1,24}?)\s*\}\s*$", RegexOptions.IgnoreCase); if (k.Success) { name = k.Groups[1].Value; to = to.Substring(0, k.Index).Trim(); }
-            foreach (var part in new[] { @"^(?:在|对|从|\bin\b)?\s*\{\s*([^{}]{1,24}?)\s*\}\s*(?:里面?|之?中|内)?的?\s*[，,：:]?\s*(?=\S)", @"(?<=\S)\s*[，,（(]?\s*(?:在|对|从|用|\bin\b|\bon\b|\bfrom\b)\s*\{\s*([^{}]{1,24}?)\s*\}\s*(?:里面?|之?中|内|上)?\s*[)）。]?\s*$" })
+            string from = m.Groups[1].Value.Trim(), to = m.Groups[2].Value.Trim(), name = null, text = Exact; bool alike = false, gone8 = false; colOf = null; var k = Regex.Match(to, @"\s*[，,；;。]?\s*(?:并|再|然后)?(?:把)?(?:新的)?(?:结果|全文|内容|新内容|新的内容)?\s*(?:记?为|记?作|记成|记到|存为|存成|存到|存入|存回|保存为|保存到|写成|写回到?|写到|写入|放回|放进|放到|更新到?|叫做?|\bas\b|\binto\b|->|→|=>)\s*\{\s*([^{}]{1,24}?)\s*\}\s*$", RegexOptions.IgnoreCase); if (k.Success) { name = k.Groups[1].Value; to = to.Substring(0, k.Index).Trim(); }
+            foreach (var part in new[] { @"^(?:在|对|从|\bin\b)?\s*\{\s*([^{}]{1,24}?)\s*\}\s*(?:里面?|之?中|内)?的?\s*[，,：:]?\s*(?=\S)", @"(?:(?<=\S)|^)\s*[，,（(]?\s*(?:在|对|从|用|\bin\b|\bon\b|\bfrom\b)\s*\{\s*([^{}]{1,24}?)\s*\}\s*(?:里面?|之?中|内|上)?\s*[)）。]?\s*$" })
             {
                 bool first = part[0] == '^'; string at = first ? from : to; k = Regex.Match(at, part, RegexOptions.IgnoreCase); if (!k.Success || text.IndexOf(at, StringComparison.Ordinal) >= 0) continue;       // a letter to fill in may itself say {姓名}
                 string of = k.Groups[1].Value; Dictionary<string, string> held; if (taken.TryGetValue(of, out held)) text = held[""].Replace('⏎', '\n'); else if (Columned(of)) text = string.Join("\n", colOf.Rows.Select(r => r[colAt])); else if (!Regex.IsMatch(of, "^(全文|正文|文本|文件|内容|text)$", RegexOptions.IgnoreCase)) throw new Miss("还没有取过「" + of + "」" + (taken.Count > 0 ? "，取过的有：" + string.Join("、", taken.Keys) : ""));
-                if (first) from = from.Substring(k.Length); else to = to.Substring(0, k.Index).Trim();
+                if (first) from = from.Substring(k.Length); else { to = to.Substring(0, k.Index).Trim(); gone8 = to.Length == 0; }
             }
+            if (!pattern.IsMatch(from) && Regex.IsMatch(from, @"\\r?\\?n|\\n")) { string lines = from.Replace("\\r\\n", "\n").Replace("\\n", "\n"); if (text.IndexOf(from, StringComparison.Ordinal) < 0) from = text.IndexOf(lines, StringComparison.Ordinal) >= 0 ? "「" + lines + "」" : lines.Trim('\n'); }       // the way a line break is written in a program
             if (pattern.IsMatch(from)) { string six = colOf == null ? null : Matched6(from, to, name); return six ?? Rewritten(from, to, text, name); }
             string own = text; if (Regex.Matches(from + "\n" + to, @"\{[^{}\n]{1,24}\}").Cast<Match>().Any(x => own.IndexOf(x.Value, StringComparison.Ordinal) < 0 && Goal.IndexOf(x.Value, StringComparison.Ordinal) < 0)) { string plain = taken.Count > 0 ? Fill(from + "\n=>\n" + to) : from + to; if (plain.Contains("⏎") || Regex.IsMatch(plain, @"\{[^{}\n]{1,24}\}")) throw new Miss("看不懂这一句，只写 data replace 旧的 => 新的，要起名就在最后加 为 {名}"); var two = Regex.Split(plain, "\n=>\n"); if (two.Length == 2) { from = two[0]; to = two[1]; } }
             k = Regex.Match(to, @"^(.+?)[\s，,；;。]+(?:并|再|然后|最后)?(?:写回|写到|写入|放回|存|保存|记|在|对|把|将|结果|整篇|全文|其他|其余|其它)[^\n]*$"); if (k.Success && Goal.Length > 0 && Goal.IndexOf(to, StringComparison.Ordinal) < 0 && Goal.IndexOf(k.Groups[1].Value, StringComparison.Ordinal) >= 0) to = k.Groups[1].Value;       // the rest is about the step, not part of the new words
             from = Regex.Replace(from, @"^(?:全文|文中|文件|文档|内容|里面|其中)(?:里面?|中)?的?\s*", ""); k = Regex.Match(from, @"^(?:所有|全部|每个|每一个)?的?\s*(?:像|形如|类似于?|例如|like)\s*"); if (k.Success) { alike = true; from = from.Substring(k.Length); } k = Regex.Match(from, @"(?<=[\d日」”""])\s*(?:这样|这种|那样|之类)?(?:写法|格式|样子)?的?(?:日期|时间|电话号码|电话|手机号码?|号码|金额|数字|写法|格式)$|(?<=.)(?:这样|这种|那样)(?:写法|格式|样子)?的?$"); if (k.Success) { alike = true; from = from.Substring(0, k.Index); }
             to = Regex.Replace(to, @"^像\s*(?=\S)|\s*(?:这样|这种|那样)(?:的)?(?:写法|格式|样子)?的?$|(?<=[\dYMDymd日])\s*(?:的)?(?:写法|格式|样子)$", ""); Func<string, string> bare = x => { x = x.Trim(); foreach (var q in new[] { "「」", "“”", "\"\"", "''", "‘’", "``" }) if (x.Length >= 2 && x[0] == q[0] && x[x.Length - 1] == q[1]) return x.Substring(1, x.Length - 2); return x; };
-            if (to.Length == 0) throw new Miss("换成什么没有写。要删掉就写 data replace 「旧的」 => 「」"); from = bare(from); to = to == "空" ? "" : bare(to); if (text.Length == 0) throw new Miss("还没有读过全文，先 read 全文"); List<string> done; string left, now = Recast.All(text, from, to, alike, out done, out left);
+            if (gone8) to = "空"; if (to.Length == 0) throw new Miss("换成什么没有写。要删掉就写 data replace 「旧的」 => 「」"); from = bare(from); to = to == "空" ? "" : bare(to); if (to.Length == 0) from = Lined8(text, from); if (text.Length == 0) throw new Miss("还没有读过全文，先 read 全文"); List<string> done; string left, now = Recast.All(text, from, to, alike, out done, out left);
             if (colOf != null) { var cells = now.Split('\n'); if (cells.Length == colOf.Rows.Count) return Recolumn(cells, name, "换了 " + done.Count + " 处：" + string.Join("、", done.Distinct().Take(8)) + left); colOf = null; }
             Exact = now; string whole = now.Replace("\n", "⏎"); Keep(whole); if (name != null) Name(name, whole); return "换了 " + done.Count + " 处：" + string.Join("、", done.Distinct().Take(8)) + (done.Distinct().Count() > 8 ? " 等" : "") + left + "，其余和原文一字不差，空行也照原样。整篇新内容就是 {" + (name ?? "结果") + "}，写回去：key ctrl+a，再 type {" + (name ?? "结果") + "}";
+        }
+
+        /// <summary>Nothing is put in the place of a whole line: then the line goes, and does not stay behind as an empty one.</summary>
+        string Lined8(string text, string from)
+        {
+            if (from.Length == 0 || from.IndexOf('\n') >= 0 || !Regex.IsMatch(Goal ?? "", "行|line", RegexOptions.IgnoreCase)) return from; int every = 0, whole = 0; for (int i = text.IndexOf(from, StringComparison.Ordinal); i >= 0; i = text.IndexOf(from, i + from.Length, StringComparison.Ordinal)) { every++; int z = i + from.Length; if ((i == 0 || text[i - 1] == '\n') && (z == text.Length || text[z] == '\n')) whole++; }
+            if (every == 0 || every != whole) return from; if (text.Replace(from + "\n", "").IndexOf(from, StringComparison.Ordinal) < 0) return from + "\n"; return text.EndsWith("\n" + from, StringComparison.Ordinal) && every == 1 ? "\n" + from : from;
         }
 
         static readonly Regex pattern = new Regex(@"\\[dwsDWSb]|\[[^\]\s]*-[^\]\s]*\]|\(\.[*+]|\.\*");
