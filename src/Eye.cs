@@ -37,7 +37,7 @@ namespace Yanzi
         volatile bool stop;
         public int GrabMs;
         long movedAt; public long MovedAt { get { return Interlocked.Read(ref movedAt); } }      // when the screen last did more than blink
-        public Rectangle Hide;  // where our own bird sits, in screen pixels: painted over, so neither the model nor the waiting ever notices it
+        public Rectangle Hide, Cover;  // where our own bird sits, and our card while it is open, in screen pixels: painted over, so neither the model nor the waiting ever notices it
 
         public Eye(int width)
         {
@@ -89,7 +89,7 @@ namespace Yanzi
                     }
                 });
             }
-            var own = Hide; if (own.Width > 0) { int x0 = Math.Max(1, own.X * W / ScreenW - 1), x1 = Math.Min(W, own.Right * W / ScreenW + 2), y1 = Math.Min(H, own.Bottom * H / ScreenH + 2); for (int y = Math.Max(0, own.Y * H / ScreenH - 1); y < y1; y++) for (int x = x0; x < x1; x++) f.Px[y * W + x] = f.Px[y * W + x0 - 1]; }
+            foreach (var own in new[] { Hide, Cover }) if (own.Width > 0 && own.X < ScreenW && own.Y < ScreenH) { int x0 = Math.Max(1, own.X * W / ScreenW - 1), x1 = Math.Min(W, own.Right * W / ScreenW + 2), y1 = Math.Min(H, own.Bottom * H / ScreenH + 2); for (int y = Math.Max(0, own.Y * H / ScreenH - 1); y < y1; y++) for (int x = x0; x < x1; x++) f.Px[y * W + x] = f.Px[y * W + x0 - 1]; }
             if (f.At - turned >= 250) { turned = f.At; for (int k = 0; k < past.Length; k++) { int n = 0; for (int v = past[k]; v != 0; v &= v - 1) n++; restless[k] = n >= 7; past[k] <<= 1; } }
             f.Moved = before == null ? 0 : Diff(before, f, restless, past).Cells;
             return f;
@@ -195,7 +195,7 @@ namespace Yanzi
                 using (var g = Graphics.FromImage(b))
                 using (var hidden = new Region(Rectangle.Empty))
                 {
-                    g.CopyFromScreen(area.Location, Point.Empty, area.Size); foreach (var c in curtains) if (c.Value) hidden.Union(c.Key); else hidden.Exclude(c.Key); if (Hide.Width > 0) hidden.Union(Hide);
+                    g.CopyFromScreen(area.Location, Point.Empty, area.Size); foreach (var c in curtains) if (c.Value) hidden.Union(c.Key); else hidden.Exclude(c.Key); if (Hide.Width > 0) hidden.Union(Hide); if (Cover.Width > 0) hidden.Union(Cover);
                     hidden.Translate(-area.X, -area.Y); g.FillRegion(Brushes.Gainsboro, hidden);
                 }
                 double by = Math.Min(2, (double)most / Math.Max(area.Width, area.Height)); if (Math.Abs(by - 1) < 0.05) return Encode(b, 78);

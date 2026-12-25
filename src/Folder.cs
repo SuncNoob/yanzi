@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -53,21 +53,24 @@ namespace Yanzi
             return o;
         }
 
-        /// <summary>Looks for files and folders by name, however deep they lie: the very name first, then the name without its ending, then names that contain it. all: false when there was more than could be looked through.</summary>
+        static readonly HashSet<string> dull = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "AppData", "Windows", "Program Files", "Program Files (x86)", "ProgramData", "$Recycle.Bin", "System Volume Information", "node_modules", ".git", "Recovery", "PerfLogs" };
+        /// <summary>Looks for files and folders by name, however deep they lie: the very name first, then the name without its ending, then names that contain it. Where people keep nothing comes last, and not at all when the very name was found before. all: false when there was more than could be looked through.</summary>
         public static List<string> Find(string root, string name, out bool all)
         {
-            var o = new List<string>[] { new List<string>(), new List<string>(), new List<string>() }; name = name.Trim().TrimEnd('\\'); bool open = name.IndexOfAny(new[] { '*', '?' }) >= 0; var like = open ? new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(name).Replace("\\*", ".*").Replace("\\?", ".") + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) : null;
-            var next = new Queue<string>(); next.Enqueue(root); int seen = 0; long t = Clock.Ms; all = true;
-            while (next.Count > 0)
+            var o = new List<string>[] { new List<string>(), new List<string>(), new List<string>() }; name = name.Trim().TrimEnd('\\'); bool open = name.IndexOfAny(new[] { '*', '?' }) >= 0; var like = open ? new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(name).Replace("\\*", ".*").Replace("\\?", ".") + "$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) : null; bool whole = false, over = false;
+            var work = System.Threading.Tasks.Task.Run(() =>
             {
-                string at = next.Dequeue(); IEnumerable<FileSystemInfo> inside; try { inside = new DirectoryInfo(at).EnumerateFileSystemInfos().OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); } catch (UnauthorizedAccessException) { continue; } catch (IOException) { continue; } catch (System.Security.SecurityException) { continue; }
-                foreach (var x in inside)
+                var next = new Queue<string>(); var last = new Queue<string>(); next.Enqueue(root); int seen = 0; while (next.Count + last.Count > 0)
                 {
-                    if (++seen > 400000 || Clock.Ms - t > 12000) { all = false; next.Clear(); break; } bool folder = (x.Attributes & FileAttributes.Directory) != 0; if (folder && (x.Attributes & FileAttributes.ReparsePoint) == 0) next.Enqueue(x.FullName);
-                    if (open ? like.IsMatch(x.Name) : string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) o[0].Add(x.FullName); else if (!open && string.Equals(Path.GetFileNameWithoutExtension(x.Name), name, StringComparison.OrdinalIgnoreCase)) o[1].Add(x.FullName); else if (!open && x.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0) o[2].Add(x.FullName);
-                }
-            }
-            return o.FirstOrDefault(x => x.Count > 0) ?? o[0];
+                    if (next.Count == 0) lock (o) if (o[0].Count > 0) return; bool low = next.Count == 0; string at = (low ? last : next).Dequeue(); var inside = new List<FileSystemInfo>(); try { foreach (var x in new DirectoryInfo(at).EnumerateFileSystemInfos()) { if (over || ++seen > 600000) return; inside.Add(x); } } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (System.Security.SecurityException) { }
+                    foreach (var x in inside.OrderBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
+                    {
+                        if (over) return; bool folder = (x.Attributes & FileAttributes.Directory) != 0; if (folder && (x.Attributes & FileAttributes.ReparsePoint) == 0) (low || dull.Contains(x.Name) ? last : next).Enqueue(x.FullName);
+                        int k = open ? like.IsMatch(x.Name) ? 0 : -1 : string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase) ? 0 : string.Equals(Path.GetFileNameWithoutExtension(x.Name), name, StringComparison.OrdinalIgnoreCase) ? 1 : x.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0 ? 2 : -1; if (k >= 0) lock (o) o[k].Add(x.FullName);
+                    }
+                } whole = true;
+            });
+            for (long t = Clock.Ms; !work.Wait(100); ) { long p = Clock.Ms - t; bool some; lock (o) some = o[0].Count > 0; if (p > (some ? 5000 : 12000)) break; } over = true; lock (o) { all = whole || work.IsCompleted && o[0].Count > 0; return (o.FirstOrDefault(x => x.Count > 0) ?? o[0]).ToList(); }
         }
 
         /// <summary>Opens the properties of the folder a window shows. The window does it itself, so they stay open like any others. False when it is no folder.</summary>

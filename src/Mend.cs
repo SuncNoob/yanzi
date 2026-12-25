@@ -13,6 +13,8 @@ namespace Yanzi
     {
         static readonly Regex ending9 = new Regex(@"^[^\\/:*?""<>|⏎\r\n]+(?<e>\.(?:txt|csv|tsv|md|log|json|xml|html?|rtf|docx?|xlsx?|pptx?|pdf|png|jpe?g|bmp|gif|webp|tiff?|wav|mp3|m4a|mp4|mov|zip|bak|ini))$", RegexOptions.IgnoreCase);
         /// <summary>{名称}.pdf, where the name is 二.txt: 二.pdf is meant.</summary>
+        /// <summary>What is about to be typed, with this year in a day that is today: see Stuff.Thisyear.</summary>
+        string Today9(string text) { return text == null || !text.Contains("20") ? text : Stuff.Thisyear(text, (Goal ?? "") + "\n" + string.Join("\n", Notes), DateTime.Now, false); }
         string Suffix9(string text) { return text == null || text.IndexOf("}.", StringComparison.Ordinal) < 0 ? text : Regex.Replace(text, @"\{[^{}]{1,40}\}(?=\.[A-Za-z]\w{1,4}(?![\w.]))", m => { string v; try { v = sheets.Fill(m.Value); } catch (Miss) { return m.Value; } var e = ending9.Match(v); return e.Success ? v.Substring(0, v.Length - e.Groups["e"].Length) : m.Value; }); }
 
         long stored9;       // when a file was last saved by filling in its path, so that a click on 保存 behind it has nothing left to do

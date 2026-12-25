@@ -148,7 +148,7 @@ namespace Yanzi
                         if (e < 0 && verb == "fill") { var pair = Regex.Match(rest, @"^(「[^」]+」|\S+)\s+(?=\S)"); if (pair.Success) { e = pair.Groups[1].Length; n = pair.Length - e; } }       // fill 搜索框 textwrap.shorten
                         if (e <= 0) return null; a.Target = Bare(rest.Substring(0, e)); a.Text = Bare(rest.Substring(e + n)); break;
                     }
-                case "select": { int e = rest.IndexOf("->", StringComparison.Ordinal), n = 2; if (e < 0) { e = rest.IndexOf('→'); n = 1; } a.Target = Bare(e < 0 ? rest : rest.Substring(0, e)); a.To = e < 0 ? "" : Bare(rest.Substring(e + n)); break; }
+                case "select": { var set9 = Regex.Match(rest, @"^(「[^」]+」|""[^""]+""|e\d{1,4}|[^=＝「」""]{1,30}?)\s*[=＝]\s*(\S.*)$"); if (set9.Success && rest.IndexOf("->", StringComparison.Ordinal) < 0) { a.Verb = "fill"; a.Target = Bare(set9.Groups[1].Value); a.Text = Bare(set9.Groups[2].Value); break; } int e = rest.IndexOf("->", StringComparison.Ordinal), n = 2; if (e < 0) { e = rest.IndexOf('→'); n = 1; } a.Target = Bare(e < 0 ? rest : rest.Substring(0, e)); a.To = e < 0 ? "" : Bare(rest.Substring(e + n)); break; }
                 case "drag": case "move": case "copy": case "shortcut": case "zip": case "unzip":
                     {
                         int e = rest.IndexOf("->", StringComparison.Ordinal), n = 2; if (e < 0) { e = rest.IndexOf('→'); n = 1; } if (e < 0 && verb != "drag") { var to = Regex.Match(rest, @"\s+(到|至|to|into)\s+", RegexOptions.IgnoreCase); if (to.Success) { e = to.Index; n = to.Length; } }

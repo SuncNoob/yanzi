@@ -64,6 +64,9 @@ namespace Yanzi
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
         [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
+        [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
+        [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint how);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
         [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
         [DllImport("imm32.dll")] public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint msg, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr result);
@@ -169,8 +172,8 @@ namespace Yanzi
         }
 
         public static bool Shell(Win w) { return w.Class == "Progman" || w.Class == "WorkerW"; }
-        /// <summary>A message from Windows in the corner of the screen. It can take the keyboard, though nobody has chosen it.</summary>
-        public static bool Notice(Win w) { return string.Equals(w.App, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) && (w.Title == "新通知" || w.Title.Equals("New notification", StringComparison.OrdinalIgnoreCase)); }
+        /// <summary>A message from Windows in the corner of the screen, or a gadget or an advertisement that some other program lets float over everything. It can take the keyboard, though nobody has chosen it.</summary>
+        public static bool Notice(Win w) { return w.Popup && w.App != "yanzi" && w.Class != "#32768" && (long)w.Box.Width * w.Box.Height < 140000 && (Native.GetWindowLongPtr(w.Handle, -20).ToInt64() & 0x88) == 0x88 || string.Equals(w.App, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) && (w.Title == "新通知" || w.Title.Equals("New notification", StringComparison.OrdinalIgnoreCase)); }
         public static bool Bar(Win w) { return w.Class == "Shell_TrayWnd" || w.Class == "Shell_SecondaryTrayWnd"; }
 
         /// <summary>Brings a window to the front; Windows only allows this right after input from the same program.</summary>

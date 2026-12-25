@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -46,6 +46,7 @@ namespace Yanzi
         /// <summary>Files or folders into a new archive, the way Explorer packs them: a folder goes in with its own name.</summary>
         public static string Pack(List<string> from, string into, string here, List<string> put, Action<int, string> many, Func<string, bool> mine = null)
         {
+            var more = Regex.Match(into ?? "", @"\.zip[""」]?[\s，,]+(\S.*)$", RegexOptions.IgnoreCase); if (more.Success) throw new Miss("压缩包这里做不了「" + more.Groups[1].Value.Trim() + "」，什么都没有动。Windows 自带的压缩不能加密码、不能分卷，要用别的压缩软件，照实告诉他");
             string to = Clean(into ?? ""), zip = to.Length == 0 ? Path.Combine(Path.GetDirectoryName(from[0]), Path.GetFileNameWithoutExtension(from[0]) + ".zip") : Full(to, here); if (Directory.Exists(zip)) zip = Path.Combine(zip, Path.GetFileNameWithoutExtension(from[0]) + ".zip"); if (!Regex.IsMatch(zip, @"\.zip$", RegexOptions.IgnoreCase)) { if (Path.GetExtension(zip).Length > 1 && Path.GetExtension(zip).Length < 6 && Regex.IsMatch(Path.GetExtension(zip), @"^\.[a-z]\w+$")) throw new Miss("只会压成 .zip"); zip += ".zip"; }
             if (File.Exists(zip) && mine != null && mine(zip)) File.Delete(zip); if (File.Exists(zip)) throw new Miss("那里已经有 " + Path.GetFileName(zip) + "，没有压缩"); string on = Path.GetDirectoryName(zip); bool fresh = !Directory.Exists(on); if (fresh) Directory.CreateDirectory(on); var list = new List<KeyValuePair<string, string>>();
             foreach (var f in from) { string name = Path.GetFileName(f); if (File.Exists(f)) { list.Add(new KeyValuePair<string, string>(name, f)); continue; } string root = f.TrimEnd('\\') + "\\"; var under = Directory.GetFiles(f, "*", SearchOption.AllDirectories); foreach (var x in under) if (!string.Equals(x, zip, StringComparison.OrdinalIgnoreCase)) list.Add(new KeyValuePair<string, string>(name + "/" + x.Substring(root.Length).Replace('\\', '/'), x)); foreach (var d in Directory.GetDirectories(f, "*", SearchOption.AllDirectories).Concat(new[] { f })) if (!Directory.EnumerateFileSystemEntries(d).Any()) list.Add(new KeyValuePair<string, string>((name + "/" + (d + "\\").Substring(root.Length).Replace('\\', '/')).TrimEnd('/') + "/", null)); }

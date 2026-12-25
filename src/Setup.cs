@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 namespace Yanzi
 {
-    static class About { public const string Version = "0.9"; }
+    static class About { public const string Version = "1.0"; }
 
     /// <summary>Tries a gateway the way the work will use it: words for the large model, a picture for the fast one. What is wrong is said in words somebody can act on.</summary>
     static class Trial
@@ -53,46 +53,6 @@ namespace Yanzi
         static byte[] Number(out string number)
         {
             number = Environment.GetEnvironmentVariable("YANZI_NUMBER") ?? new Random().Next(2000, 9999).ToString(); using (var b = new Bitmap(480, 200)) using (var g = Graphics.FromImage(b)) using (var f = new Font("Arial", 90, FontStyle.Bold, GraphicsUnit.Pixel)) using (var m = new MemoryStream()) { g.Clear(Color.White); g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; g.DrawString(number, f, Brushes.Black, 120, 45); b.Save(m, ImageFormat.Jpeg); return m.ToArray(); }
-        }
-    }
-
-    /// <summary>The four things somebody has to say before the bird can work, and one button.</summary>
-    sealed class Setup : Form
-    {
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string l);
-        const string first = "屏幕画面和读到的文字会发给这个网关。"; static readonly Color ink = Color.FromArgb(27, 27, 31), soft = Color.FromArgb(110, 110, 118), red = Color.FromArgb(196, 43, 20);
-        readonly TextBox url = new TextBox { AccessibleName = "网关地址" }, key = new TextBox { AccessibleName = "密钥", UseSystemPasswordChar = true }; readonly ComboBox deep = new ComboBox { AccessibleName = "大模型", DropDownStyle = ComboBoxStyle.DropDown }, fast = new ComboBox { AccessibleName = "快模型", DropDownStyle = ComboBoxStyle.DropDown };
-        readonly Label told = new Label { AutoSize = false, Text = first, ForeColor = soft }; readonly Button go = new Button { Text = "测试并保存", FlatStyle = FlatStyle.Flat, BackColor = ink, ForeColor = Color.White }; readonly Door old; string asked = "", failed = null; public Action<Door, Brain, string> Ready = delegate { };
-
-        public Setup(Door now)
-        {
-            old = now; Text = "燕子 " + About.Version + " 设置"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterScreen; BackColor = Color.White; ForeColor = ink; AutoScaleMode = AutoScaleMode.None; ShowIcon = false; TopMost = true;
-            float k = Layer.Scale(this); Font = new Font("Microsoft YaHei UI", 9.75f * k * 96 / 72, FontStyle.Regular, GraphicsUnit.Pixel); int pad = (int)(22 * k), left = (int)(100 * k), wide = (int)(340 * k), row = (int)(40 * k), y = pad; url.Text = now.Url; deep.Text = now.Deep; fast.Text = now.Fast;
-            foreach (var x in new Control[] { url, key, deep, fast }) { Controls.Add(new Label { Text = x.AccessibleName, AutoSize = false, Bounds = new Rectangle(pad, y + (int)(3 * k), left - pad, row - (int)(8 * k)) }); x.SetBounds(left, y, wide, x.Height); Controls.Add(x); y += row; }
-            told.SetBounds(pad, y + (int)(2 * k), left + wide - pad, (int)(46 * k)); Controls.Add(told); y += (int)(52 * k); go.FlatAppearance.BorderSize = 0; go.SetBounds(left + wide - (int)(112 * k), y, (int)(112 * k), (int)(32 * k)); Controls.Add(go); AcceptButton = go; ClientSize = new Size(left + wide + pad, y + go.Height + pad - (int)(4 * k));
-            Shown += delegate { SendMessage(url.Handle, 0x1501, new IntPtr(1), "https://…/v1"); Cue(); (url.Text.Length == 0 ? url : key).Focus(); Windows.Raise(Handle); };
-            KeyPreview = true; KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape && go.Enabled) Close(); }; go.Click += delegate { Try(); }; deep.DropDown += delegate { List(); }; fast.DropDown += delegate { List(); }; foreach (var x in new Control[] { url, key, deep, fast }) x.TextChanged += delegate { failed = null; if (go.Enabled) go.Text = "测试并保存"; }; url.TextChanged += delegate { if (IsHandleCreated) Cue(); };
-        }
-
-        Door Typed() { string k = key.Text.Trim(), u = Door.Tidy(url.Text); return new Door { Url = u, Key = k.Length > 0 ? k : Door.Same(u, old.Url) ? old.Key : "", Deep = deep.Text.Trim(), Fast = fast.Text.Trim() }; }
-
-        /// <summary>What the empty key field says. A stored key is only ever used for the gateway it was stored for.</summary>
-        void Cue() { bool same = Door.Same(Door.Tidy(url.Text), old.Url); SendMessage(key.Handle, 0x1501, new IntPtr(1), same && old.Key.Length > 0 ? "已经存好，不改就空着" : same && old.Lost ? "换了电脑或账号，要重新填" : ""); }
-
-        /// <summary>The names the gateway has, for choosing instead of typing. A gateway that does not tell them leaves the list empty.</summary>
-        void List()
-        {
-            var d = Typed(); string at = d.Url + "\n" + d.Key; if (d.Url.Length == 0 || at == asked) return; asked = at; List<string> names; UseWaitCursor = true; try { names = new Brain(d).Models(); } finally { UseWaitCursor = false; } foreach (var b in new[] { deep, fast }) { string was = b.Text; b.Items.Clear(); b.Items.AddRange(names.ToArray()); b.Text = was; b.MaxDropDownItems = 14; }
-        }
-
-        void Try()
-        {
-            var d = Typed(); if (failed != null && failed == d.Url + "\n" + d.Key + "\n" + d.Deep + "\n" + d.Fast) { Ready(d, new Brain(d), "已保存，还没有测通"); Close(); return; }       // pressed again on purpose
-            go.Enabled = false; go.Text = "在测试…"; told.ForeColor = soft; told.Text = "正在向网关提问"; Task.Run(() =>
-            {
-                string say; Brain b; try { b = Trial.Run(d, out say); } catch (AggregateException e) { b = null; say = "没有测成：" + e.GetBaseException().Message; }
-                if (IsDisposed) return; BeginInvoke((Action)(() => { go.Enabled = true; if (b != null) { Ready(d, b, say); Close(); return; } url.Text = d.Url.Length > 0 ? d.Url : url.Text; told.ForeColor = red; told.Text = say; failed = d.Url + "\n" + d.Key + "\n" + d.Deep + "\n" + d.Fast; go.Text = "仍然保存"; }));
-            });
         }
     }
 }

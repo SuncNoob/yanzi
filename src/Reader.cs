@@ -101,7 +101,7 @@ namespace Yanzi
         }
     }
 
-    sealed class Reader
+    sealed partial class Reader
     {
         const int Name = 30005, Kind = 30003, Box = 30001, Enabled = 30010, Offscreen = 30022, Focus = 30008, Value = 30045, Toggle = 30086, Selected = 30079, Secret = 30019, ReadOnly = 30046, GridRow = 30064, GridColumn = 30065;
         static readonly Dictionary<int, string> kinds = new Dictionary<int, string> {
@@ -342,6 +342,36 @@ namespace Yanzi
                 return best;
             }, null);
             return there != null && Ask1(() => { var go = there.GetCurrentPattern(10017) as IUIAutomationScrollItemPattern; if (go == null) return false; go.ScrollIntoView(); return true; }, false);
+        }
+
+        /// <summary>The field of the web page in front that is called so, brought into view wherever it is. A long page needs seconds to name everything it holds, and less than a tenth of one for its few fields. Null when there is none.</summary>
+        public Item Blank(Func<Item, int> fit)
+        {
+            IntPtr front = Native.GetForegroundWindow(); if (Dry.Page != null || Endless(front)) return null; return Ask1<Item>(() =>
+            {
+                var page = uia.ElementFromHandle(front).FindFirst(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Kind, 50030), uia.CreatePropertyCondition(Offscreen, false))); if (page == null) return null; var found = page.FindAllBuildCache(TreeScope.TreeScope_Descendants, uia.CreatePropertyCondition(Kind, 50004), live); IUIAutomationElement best = null; Item it = null; int most = 44;
+                for (int i = 0; i < Math.Min(found.Length, 300); i++) { var e = found.GetElement(i); var x = Make(e, front); int f = x.Disabled || x.Fixed ? 0 : fit(x); if (f > most) { most = f; best = e; it = x; } } if (best == null) return null;
+                var r = page.CurrentBoundingRectangle; var sheet = Rectangle.FromLTRB(r.left, r.top, r.right, r.bottom); var go = best.GetCurrentPattern(10017) as IUIAutomationScrollItemPattern; if (go != null && !sheet.Contains(it.Center)) go.ScrollIntoView(); Rectangle was = Rectangle.Empty;
+                for (long t = Clock.Ms; Clock.Ms - t < 1500; Thread.Sleep(70)) { var b = best.CurrentBoundingRectangle; it.Box = Rectangle.FromLTRB(b.left, b.top, b.right, b.bottom); if (it.Box == was && it.Box.Width > 0) break; was = it.Box; }       // a page may glide there
+                it.Box = Rectangle.Intersect(it.Box, sheet); return it.Box.Width > 4 && it.Box.Height > 4 ? it : null;
+            }, null, 4000);
+        }
+
+        /// <summary>
+        /// On a long page, goes to where the words stand. A browser takes up to nine seconds there to name everything that is out of view, and it has the text of the page at hand at once.
+        /// 1: gone there, 0: they are only where one can see them already, -1: they are nowhere on the page, -2: this is no long page.
+        /// </summary>
+        public int Into(string words)
+        {
+            IntPtr front = Native.GetForegroundWindow(); if (words.Length < 2 || Dry.Page != null || Endless(front)) return -2; return Ask1(() =>
+            {
+                var page = uia.ElementFromHandle(front).FindFirst(TreeScope.TreeScope_Descendants, uia.CreateAndCondition(uia.CreatePropertyCondition(Kind, 50030), uia.CreatePropertyCondition(Offscreen, false))); var text = page == null ? null : page.GetCurrentPattern(10014) as IUIAutomationTextPattern; if (text == null) return -2; var rest = text.DocumentRange; if ((rest.GetText(8000) ?? "").Length < 8000) return -2; int got = -1;
+                for (int i = 0; i < 12; i++)
+                {
+                    var r = rest.FindText(words, 0, 1); if (r == null) break; got = 0; var e = r.GetEnclosingElement(); if (e != null && e.CurrentIsOffscreen != 0) { var go = e.GetCurrentPattern(10017) as IUIAutomationScrollItemPattern; if (go != null) go.ScrollIntoView(); else r.ScrollIntoView(1); return 1; }
+                    rest.MoveEndpointByRange(TextPatternRangeEndpoint.TextPatternRangeEndpoint_Start, r, TextPatternRangeEndpoint.TextPatternRangeEndpoint_End);
+                } return got;
+            }, -2, 4000);
         }
 
         /// <summary>What a drop-down list is set to. The newer kind does not say so by itself.</summary>

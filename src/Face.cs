@@ -32,6 +32,21 @@ namespace Yanzi
             return p;
         }
 
+        const string SitTailA = "M37 62 C30 74 21 86 10 97 C24 92 35 83 43 70 Z", SitTailB = "M42 66 C39 78 34 89 27 99 C38 92 46 81 49 69 Z", SitBelly = "M82 30 C84 44 80 60 66 71 C58 77 47 77 41 71 C46 56 55 42 66 33 Z",
+            SitBack = "M92 29 C87 17 74 12 63 17 C52 22 45 36 40 50 C37 58 36 66 38 73 C49 69 60 57 66 44 C69 38 76 33 85 31.5 Z", SitThroat = "M85 31.3 C84 39 79 45 71 47 C66 44 65 39 68 35 C73 31 79 30 85 31.3 Z", SitWing = "M57 36 C46 44 36 60 25 83 C40 77 55 64 62 50 C66 41 63 35 57 36 Z";
+
+        /// <summary>The bird at rest, standing on whatever is at 80 of its 100 units. With a question it puts its head to one side.</summary>
+        public static void Sit(Graphics g, float x, float y, float size, bool tilt)
+        {
+            var old = g.Save(); g.SmoothingMode = SmoothingMode.AntiAlias; g.TranslateTransform(x, y); g.ScaleTransform(size / 100, size / 100); float w = Math.Max(1.9f, 118 / size); using (var leg = new Pen(ink, w * 0.8f) { StartCap = LineCap.Round, EndCap = LineCap.Flat }) { g.DrawLine(leg, 56, 74, 56, 80); g.DrawLine(leg, 62, 72, 62, 80); } if (tilt) { g.TranslateTransform(59, 78); g.RotateTransform(-9); g.TranslateTransform(-59, -78); }
+            using (var pen = new Pen(ink, w) { LineJoin = LineJoin.Round })
+            {
+                Action<string, Color> part = (d, c) => { using (var p = Path(d)) using (var f = new SolidBrush(c)) { g.FillPath(f, p); g.DrawPath(pen, p); } };
+                part(SitTailA, blue); part(SitTailB, blue); part(SitBelly, Color.White); part(SitBack, blue); part(SitThroat, red); part(SitWing, sky);
+            }
+            g.FillEllipse(Brushes.White, 75.4f, 22.9f, 4.2f, 4.2f); g.Restore(old);
+        }
+
         public static void Draw(Graphics g, float x, float y, float size, bool up)
         {
             var old = g.Save(); g.SmoothingMode = SmoothingMode.AntiAlias; g.TranslateTransform(x, y); g.ScaleTransform(size / 100, size / 100);
@@ -72,6 +87,20 @@ namespace Yanzi
         public static float Scale(Control c) { uint dpi = GetDpiForWindow(c.Handle); return dpi == 0 ? 1 : dpi / 96f; }
         protected void OnTop() { SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13); }
 
+        // ---- files let go over it. From the desktop nothing gets through to a program that runs as administrator, except the old way ----
+        [DllImport("shell32.dll")] static extern void DragAcceptFiles(IntPtr h, bool on); [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint DragQueryFile(IntPtr d, uint i, System.Text.StringBuilder s, uint n); [DllImport("shell32.dll")] static extern void DragFinish(IntPtr d); [DllImport("user32.dll")] static extern bool ChangeWindowMessageFilterEx(IntPtr h, uint m, uint how, IntPtr z);
+        static readonly bool high = Above(); static bool Above() { using (var p = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System")) { object on = p == null ? null : p.GetValue("EnableLUA"); if (on is int && (int)on == 0) return Environment.GetEnvironmentVariable("YANZI_OLDDROP") == "1"; } return new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent()).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator); } protected static bool Ours;      // Ours: a file from our own card is on its way
+        public event Action<string[]> Handed; public Func<bool> Free = () => false; protected virtual void Hover(bool on) { }
+        void Give(string[] f) { var h = Handed; if (h != null && f != null && f.Length > 0 && Free() && !Ours) BeginInvoke((Action)(() => h(f))); }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); if (!high) { AllowDrop = true; return; } foreach (uint m in new uint[] { 0x233, 0x4A, 0x49 }) ChangeWindowMessageFilterEx(Handle, m, 1, IntPtr.Zero); DragAcceptFiles(Handle, true); }
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0F || m.Msg == 0x14) Heal(); if (m.Msg != 0x233) { base.WndProc(ref m); return; } var f = new System.Collections.Generic.List<string>(); uint n = DragQueryFile(m.WParam, 0xFFFFFFFF, null, 0); for (uint i = 0; i < n; i++) { var s = new System.Text.StringBuilder(1024); DragQueryFile(m.WParam, i, s, 1024); if (s.Length > 0) f.Add(s.ToString()); } DragFinish(m.WParam); Give(f.ToArray());
+        }
+        protected override void OnDragEnter(DragEventArgs e) { if (Ours || !Free() || !e.Data.GetDataPresent(DataFormats.FileDrop)) return; e.Effect = DragDropEffects.Copy; Hover(true); }
+        protected override void OnDragLeave(EventArgs e) { Hover(false); }
+        protected override void OnDragDrop(DragEventArgs e) { Hover(false); Give(e.Data.GetData(DataFormats.FileDrop) as string[]); }
+
         public static GraphicsPath Round(float x, float y, float w, float h, float r)
         {
             var p = new GraphicsPath(); float d = 2 * r; p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90); p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90); p.CloseFigure(); return p;
@@ -83,29 +112,23 @@ namespace Yanzi
             var at = new Native.POINT { X = x, Y = y }; var from = new Native.POINT(); var size = new SIZE { W = b.Width, H = b.Height }; var how = new BLEND { alpha = 255, format = 1 };
             UpdateLayeredWindow(Handle, screen, ref at, ref size, mem, ref from, 0, ref how, 2);
             Native.SelectObject(mem, old); Native.DeleteObject(hb); Native.DeleteDC(mem); Native.ReleaseDC(IntPtr.Zero, screen);
+            if (!ReferenceEquals(b, kept1)) { if (kept1 != null) kept1.Dispose(); kept1 = (Bitmap)b.Clone(); } kept2 = new Point(x, y);
         }
+        Bitmap kept1; Point kept2; System.Windows.Forms.Timer heal;
+        /// <summary>When another program takes a picture of this one window, Windows paints it plain white, and it would stay so. The drawing is put back as soon as that is over.</summary>
+        void Heal() { if (kept1 == null) return; if (heal == null) { heal = new System.Windows.Forms.Timer { Interval = 120 }; heal.Tick += delegate { heal.Stop(); if (kept1 != null && Visible) Put(kept1, kept2.X, kept2.Y); }; } heal.Stop(); heal.Start(); }
+        protected override void Dispose(bool all) { if (all) { if (heal != null) heal.Dispose(); if (kept1 != null) { kept1.Dispose(); kept1 = null; } } base.Dispose(all); }
     }
 
-    /// <summary>The white card behind the line to type in.</summary>
-    sealed class Card : Layer
-    {
-        public void Lay(Rectangle r, float k)
-        {
-            using (var b = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb))
-            {
-                float line = 1.15f * k;
-                using (var g = Graphics.FromImage(b)) using (var p = Round(line / 2, line / 2, r.Width - line, r.Height - line, 14 * k)) using (var pen = new Pen(Ink, line)) { g.SmoothingMode = SmoothingMode.AntiAlias; g.FillPath(Brushes.White, p); g.DrawPath(pen, p); }
-                if (!Visible) Show(); Put(b, r.X, r.Y); OnTop();
-            }
-        }
-    }
-
-    /// <summary>Sits on the empty part of the taskbar, where it never covers anybody's work. One wing beat for each thing it does.</summary>
+    /// <summary>
+    /// The bird at home, on the empty part of the taskbar, where it never covers anybody's work. At rest it sits; while it works it flies, one wing beat for each thing it does.
+    /// Pressed, it asks what to do; held down, it listens until it is let go; files can be dropped on it.
+    /// </summary>
     sealed class Perch : Layer
     {
-        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 400 };
-        Mood mood = Mood.Idle; string text = ""; bool up = true; long since; public Rectangle Spot;
-        public event Action Pressed, Asked; public Action<Rectangle> Moved = delegate { };       // the left button, the right button
+        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 400 }, hold = new System.Windows.Forms.Timer { Interval = 340 };
+        Mood mood = Mood.Idle; string text = ""; bool up = true, gone, open, held; long since; public Rectangle Spot, Home;       // Spot: everything it covers now. Home: the place of the bird alone
+        public event Action Pressed, Asked, Held, Released; public Action<Rectangle> Moved = delegate { };       // the left button, the right button, the left button held down and let go
 
         public Perch()
         {
@@ -115,10 +138,18 @@ namespace Yanzi
                 if ((mood == Mood.Done || mood == Mood.Trouble) && Clock.Ms - since > (mood == Mood.Done ? 6000 : 15000)) Set(Mood.Idle, "");
                 OnTop();       // stay above the taskbar, never take the focus
             };
-            tick.Start(); Click += (s, e) => { var m = e as MouseEventArgs; var p = m != null && m.Button == MouseButtons.Right ? Asked : Pressed; if (p != null) p(); };
+            tick.Start(); hold.Tick += delegate { hold.Stop(); if ((MouseButtons & MouseButtons.Left) == 0) return; held = true; var h = Held; if (h != null) h(); };
         }
 
+        protected override void OnMouseDown(MouseEventArgs e) { if (e.Button == MouseButtons.Left) { held = false; hold.Start(); } }
+        protected override void OnMouseUp(MouseEventArgs e) { hold.Stop(); var p = e.Button == MouseButtons.Right ? Asked : e.Button != MouseButtons.Left ? null : held ? Released : Pressed; held = false; if (p != null) p(); }
+        protected override void Hover(bool on) { open = on; Paint(); }
+
         protected override void OnShown(EventArgs e) { base.OnShown(e); Paint(); }
+        /// <summary>Whether the bird is somewhere else: there is only one of it.</summary>
+        public bool Gone { get { return gone; } set { if (gone != value) { gone = value; Paint(); } } }
+        /// <summary>Where the bird itself is drawn, and how large.</summary>
+        public Point Bird1 { get { float k = Scale(this); return new Point(Home.X + (int)(8 * k), Home.Y + (int)(4 * k)); } } public int Size1 { get { return (int)(28 * Scale(this)); } }
 
         /// <summary>The bird by itself, on a thread of its own, for a run that was started without the resident form.</summary>
         public static Perch Up(Action<Rectangle> moved)
@@ -137,13 +168,13 @@ namespace Yanzi
         static int Tray(IntPtr bar) { var t = FindWindowEx(bar, IntPtr.Zero, "TrayNotifyWnd", null); return t == IntPtr.Zero ? 0 : Windows.Describe(t).Box.X; }
 
         public Mood Mood { get { return mood; } }
-        public void Set(Mood m, string words) { if (InvokeRequired) { BeginInvoke((Action)(() => Set(m, words))); return; } mood = m; text = words ?? ""; up = m == Mood.Working ? !up : true; since = Clock.Ms; Paint(); }
+        public void Set(Mood m, string words) { if (InvokeRequired) { BeginInvoke((Action)(() => Set(m, words))); return; } mood = m; text = words ?? ""; up = m == Mood.Working ? !up : true; since = Clock.Ms; Paint(); } public string Words { get { return text; } }
 
         new void Paint()
         {
             float k = Scale(this); var bar = Windows.All().Find(w => w.Class == "Shell_TrayWnd"); var screen = Screen.PrimaryScreen.Bounds;
             Rectangle r = bar != null && bar.Box.Width > bar.Box.Height ? bar.Box : new Rectangle(screen.X, screen.Bottom - (int)(48 * k), screen.Width, (int)(48 * k));
-            int h = (int)(36 * k), pad = (int)(8 * k), bird = (int)(28 * k), x = r.X + (int)(136 * k), y = r.Y + (r.Height - h) / 2, end = bar != null && Lefty() ? Tray(bar.Handle) : 0; string shown = text;
+            int h = (int)(36 * k), pad = (int)(8 * k), bird = (int)(28 * k), x = r.X + (int)(136 * k), y = r.Y + (r.Height - h) / 2, end = bar != null && Lefty() ? Tray(bar.Handle) : 0; string shown = gone ? "" : text;
             using (var font = new Font("Microsoft YaHei UI", 9.75f * k * 96 / 72, FontStyle.Regular, GraphicsUnit.Pixel))
             {
                 int most = (int)(400 * k), wide = 0;
@@ -154,7 +185,8 @@ namespace Yanzi
                     using (var g = Graphics.FromImage(b))
                     {
                         g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; float line = 1.15f * k, d = h - line;
-                        if (shown.Length > 0)
+                        if (gone) { }
+                        else if (shown.Length > 0)
                             using (var p = new GraphicsPath())
                             {
                                 p.AddArc(line / 2, line / 2, d, d, 90, 180); p.AddArc(w - d - line / 2, line / 2, d, d, 270, 180); p.CloseFigure(); g.FillPath(Brushes.White, p);
@@ -162,66 +194,11 @@ namespace Yanzi
                                 using (var ink = new SolidBrush(Ink)) g.DrawString(shown, font, ink, pad + bird + pad, (h - font.GetHeight(g)) / 2, StringFormat.GenericTypographic);
                             }
                         else using (var clear = new SolidBrush(Color.FromArgb(1, 255, 255, 255))) g.FillRectangle(clear, 0, 0, w, h);     // so a press between the feathers still counts
-                        Bird.Draw(g, pad, (h - bird) / 2f, bird, up);
+                        if (gone) { } else if (mood == Mood.Working || open) Bird.Draw(g, pad, (h - bird) / 2f, bird, open || up); else Bird.Sit(g, pad, (h - bird) / 2f, bird, mood == Mood.Trouble);
                     }
                     Put(b, x, y);
                 }
-                Spot = new Rectangle(x, y, w, h); Moved(Spot);
-            }
-        }
-    }
-
-    /// <summary>One line to say what should be done, or to answer a question.</summary>
-    sealed class Ask : Form
-    {
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, string l);
-        readonly TextBox box = new TextBox { BorderStyle = BorderStyle.None, ForeColor = Color.FromArgb(27, 27, 31), BackColor = Color.White };
-        readonly Label question = new Label { ForeColor = Color.FromArgb(27, 27, 31), BackColor = Color.White, AutoSize = false };
-        readonly Button talk = new Button { FlatStyle = FlatStyle.Flat, BackColor = Color.White, TabStop = false, AccessibleName = "说话", Cursor = Cursors.Hand };
-        [DllImport("user32.dll")] static extern IntPtr GetFocus();
-        [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
-        readonly System.Windows.Forms.Timer settle = new System.Windows.Forms.Timer { Interval = 50 }; int tries; bool opening;       // while it is brought to the front, Windows takes the focus away for a moment and gives it back: that is nobody leaving
-        readonly Card card = new Card();
-        public event Action<string> Said; public event Action Talk; public bool Listening; double level;
-
-        public Ask()
-        {
-            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; TopMost = true; BackColor = Color.White; KeyPreview = true; AccessibleName = "燕子"; AutoScaleMode = AutoScaleMode.None;
-            talk.FlatAppearance.BorderSize = 0; talk.FlatAppearance.MouseOverBackColor = Color.FromArgb(244, 244, 246); talk.FlatAppearance.MouseDownBackColor = Color.FromArgb(236, 236, 240); talk.Paint += Mic; talk.Click += delegate { var t = Talk; if (t != null) t(); };
-            Controls.Add(question); Controls.Add(box); Controls.Add(talk);
-            KeyDown += (s, e) =>
-            {
-                if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Hide(); }
-                if (e.KeyCode == Keys.Enter && box.Text.Trim().Length > 0) { e.SuppressKeyPress = true; string t = box.Text.Trim(); Hide(); var f = Said; if (f != null) f(t); }
-            };
-            Deactivate += delegate { if (!opening && question.Text.Length == 0 && !Listening) Hide(); };
-            VisibleChanged += delegate { if (!Visible) card.Hide(); };
-            // Windows hands the focus over in its own time, sometimes to the window and not to the line in it.
-            settle.Tick += delegate { if (!Visible || ++tries > 8) { settle.Stop(); opening = false; return; } if (GetFocus() != box.Handle) { Windows.Raise(Handle); SetFocus(box.Handle); } };
-        }
-
-        protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x80; return c; } }
-
-        public void Open(Rectangle perch, string ask, bool ears = true)
-        {
-            talk.Visible = ears;
-            float k = Layer.Scale(this); int w = (int)(420 * k), row = (int)(48 * k), pad = (int)(16 * k), mic = (int)(32 * k), head = string.IsNullOrEmpty(ask) ? 0 : (int)(38 * k), edge = (int)(6 * k);
-            var font = new Font("Microsoft YaHei UI", 11 * k * 96 / 72, FontStyle.Regular, GraphicsUnit.Pixel); box.Font = font; question.Font = font; question.Text = ask ?? ""; box.Text = "";
-            var all = new Rectangle(perch.X, perch.Y - row - head - (int)(16 * k), w, row + head); card.Lay(all, k); all.Inflate(-edge, -edge); Bounds = all;
-            question.SetBounds(pad - edge - (int)(3 * k), (int)(12 * k) - edge, w - 2 * pad, head); question.Visible = head > 0;
-            box.SetBounds(pad - edge, head + (row - box.PreferredHeight) / 2 - edge, w - 2 * pad - mic, box.PreferredHeight); talk.SetBounds(w - mic - (int)(8 * k) - edge, head + (row - mic) / 2 - edge, mic, mic); SendMessage(box.Handle, 0x1501, new IntPtr(1), head > 0 ? "回答" : "要做什么？");
-            opening = true; ActiveControl = box; Show(); Windows.Raise(Handle); Activate(); box.Focus(); tries = 0; settle.Start();
-        }
-
-        public void Hear(bool on, double loud) { if (InvokeRequired) { BeginInvoke((Action)(() => Hear(on, loud))); return; } Listening = on; level = loud; talk.Invalidate(); }
-
-        void Mic(object s, PaintEventArgs e)
-        {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; float k = talk.Width / 32f; g.ScaleTransform(k, k); var c = Listening ? Layer.Red : Layer.Ink;
-            using (var pen = new Pen(c, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                using (var p = new GraphicsPath()) { p.AddArc(13, 8, 6, 6, 180, 180); p.AddArc(13, 13, 6, 6, 0, 180); p.CloseFigure(); if (Listening) using (var f = new SolidBrush(Color.FromArgb((int)(60 + 195 * Math.Min(1, level)), c))) g.FillPath(f, p); g.DrawPath(pen, p); }
-                g.DrawArc(pen, 10, 10, 12, 12, 20, 140); g.DrawLine(pen, 16, 22, 16, 25);
+                Spot = new Rectangle(x, y, w, h); if (shown.Length == 0 || Home.IsEmpty) Home = new Rectangle(x, y, pad + bird + pad, h); Moved(Spot);
             }
         }
     }

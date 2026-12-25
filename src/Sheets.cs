@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
@@ -196,6 +196,15 @@ namespace Yanzi
         }
 
         static readonly Regex year = new Regex(@"^(?:19|20)\d\d$");
+
+        static readonly Regex crowns9 = new Regex(@"^(?:姓名|名字|人员|员工|成员|参会人员?|编号|序号|工号|学号|卡号|证件号码?|身份证号码?|日期|时间|电话|手机|(?:手机|电话)号码?|联系(?:电话|方式|人)|邮箱(?:地址)?|电子邮[件箱]|地址|网址|链接|商品(?:名称?|编号|编码)?|产品(?:名称?|编号|型号)?|名称|品名|型号|条码|部门|班级|城市|省份|地区|国家|门店|店名|公司(?:名称?)?|单位(?:名称)?|客户(?:名称?|编号)?|供应商|订单(?:号|编号)|(?:快递|运|物流)?单号|车牌号?|金额|数量|价格|单价|类别|分类|类型|标题|书名|片名|文件名|关键词|备注|name|full name|e-?mail|phone|id|date|url|link|title|city|country|product|sku|amount|price|quantity)$", RegexOptions.IgnoreCase), files9 = new Regex(@"\.(?:csv|tsv|xls[xmb]?|et|ods)\b", RegexOptions.IgnoreCase);
+        /// <summary>A single column out of a table file, 姓名 above the names or a word above nothing but numbers. Its first line names it: counted among the others, every count would be one too many.</summary>
+        static bool Crown9(Sheet s)
+        {
+            if (!s.List || s.Grouped || s.Part || s.Joined || s.There != 0 || s.Rows.Count < 3 || !files9.IsMatch(s.From)) return false; string f = s.Rows[0][0].Trim(); if (f.Length == 0 || f.Length > 16 || f.Any(char.IsDigit) || !f.Any(char.IsLetter) || s.Rows.Skip(1).Any(r => string.Equals(r[0].Trim(), f, StringComparison.OrdinalIgnoreCase))) return false;
+            return crowns9.IsMatch(f) || s.Rows.Skip(1).All(r => r[0].Any(char.IsDigit) && !r[0].Any(char.IsLetter));
+        }
+        static int Count9(Sheet s) { return s.Rows.Count - (Crown9(s) ? 1 : 0); }
 
         /// <summary>Whether the first line is one like all the others: "数量 3" above "数量 5" names no column. Taking it for a heading would lose a line without a word.</summary>
         static bool Alike(List<string[]> rows, int i)
@@ -424,7 +433,7 @@ namespace Yanzi
         {
             string sort = null; var k = Regex.Match(names, @"[，,;；]?\s*(?:并|再|然后)?\s*(?:\b(?:sort(?:ed)?|order)\b(?:\s+by)?|(?:按照?|以)\s*(?=[^，,]*?(?:排序|排列|降序|升序|从[大多高]到[小少低]|从[小少低]到[大多高]|\bdesc\b|\basc\b))|排序)\s*(.*)$", RegexOptions.IgnoreCase); if (k.Success) { sort = Regex.Replace(k.Groups[1].Value, "排序|排列|[，,。]", " ").Trim(); names = names.Substring(0, k.Index); }
             var held = Regex.Matches(names, @"\{\s*([^{}]{1,24}?)\s*\}").Cast<Match>().Select(x => x.Groups[1].Value).Distinct().ToList(); foreach (var x in held) if (Fetch(x) == null) throw new Miss(Held(x) == null ? "还没有取过「" + x + "」，先 read 全文 为 {" + x + "}" : "{" + x + "} 不是表格，合不了"); if (all.Count == 0) throw new Miss("还没有读过表格，每份都要先 read"); if (held.Count > 1) { var pick = held.Select(Fetch).ToList(); if (pick.Any(x => !x.Head.SequenceEqual(pick[0].Head))) throw new Miss("这几份的列不一样，合不成一张：" + string.Join("；", pick.Select(x => x.From + " 的列是 " + string.Join("、", x.Head)))); foreach (var x in pick) { all.Remove(x); all.Add(x); } }
-            var last = all.Last(x => !x.Joined); var some = all.Where(x => !x.Joined && x.List == last.List && x.Head.SequenceEqual(last.Head)).ToList(); var said = some.Where(x => names.IndexOf(Regex.Replace(x.From, @"\.\w+$", ""), StringComparison.OrdinalIgnoreCase) >= 0).ToList(); if (said.Count > 1) some = said; if (held.Count > 1) some = held.Select(Fetch).ToList();
+            if (all.All(x => x.Joined)) throw new Miss("读过的只有这一张，没有别的可以合。几份文件要合，每一份单独 read 一次"); var last = all.Last(x => !x.Joined); var some = all.Where(x => !x.Joined && x.List == last.List && x.Head.SequenceEqual(last.Head)).ToList(); var said = some.Where(x => names.IndexOf(Regex.Replace(x.From, @"\.\w+$", ""), StringComparison.OrdinalIgnoreCase) >= 0).ToList(); if (said.Count > 1) some = said; if (held.Count > 1) some = held.Select(Fetch).ToList();
             if (some.Count < 2) { var other = all.Where(x => !x.Joined && x != last).Select(x => "「" + x.From + "」的列是 " + string.Join("、", x.Head)).ToList(); throw new Miss("列和「" + last.From + "」一样的表只读过这一份，每份都要先 read" + (other.Count > 0 ? "。" + string.Join("；", other.Take(3)) : "")); } foreach (var x in some) if (x.There != 0) throw new Miss("「" + x.From + "」" + Size(x) + "，不能合并");
             var s = new Sheet { From = string.Join(" + ", some.Select(x => x.From)), Head = last.Head, List = last.List, Cut = some[0].Cut, Top = some[0].Top, Joined = true, Odd = some.Sum(x => x.Odd) }; foreach (var x in some) s.Rows.AddRange(x.Rows); all.RemoveAll(x => x.Joined && x.Called == null); all.Add(s); var whole6 = Table(s); Keep(s, whole6, whole6.Select("", "[" + Nr + "]"), s.Rows.Count.ToString(CultureInfo.InvariantCulture)); string made = "合成了一张，共 " + s.Rows.Count + " 行：" + string.Join("，", some.Select(x => x.From + " " + x.Rows.Count + " 行")) + Strange(s); if (sort != null) return made + "。" + Ask("rows sort " + sort); return made + "。接着的 data 算的就是这一张，整张写出来是 type {表格}";
         }
@@ -688,6 +697,7 @@ namespace Yanzi
             if (view != null && cols == null && view.Count == 1 && !s.Head.Any(h => string.Equals(h, rest.Trim('「', '」', '"', '\'', '[', ']'), StringComparison.OrdinalIgnoreCase)) && rows.Any(r => s.Rows[(int)r[Nr]].Any(x => x.IndexOf(rest, StringComparison.OrdinalIgnoreCase) >= 0))) view = null;       // a word that stands in the rows, not the name of a column
             if (pick && rest.Length > 0 && view == null) { if (where.Length > 0) throw new Miss("看不懂「" + rest + "」" + columns); string word = rest.Trim('「', '」', '"', '“', '”', '\''); var wide = rows.Where(r => s.Rows[(int)r[Nr]].Any(x => x.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0)).ToArray(); rows = wide.Where(r => s.Rows[(int)r[Nr]].Any(x => x.IndexOf(word, StringComparison.Ordinal) >= 0)).ToArray(); if (rows.Length == 0) rows = wide; only = "有「" + word + "」的"; if (wide.Length > rows.Length) odd = "；另有 " + (wide.Length - rows.Length) + " 行只是大小写不同，没有算"; }
             string of = "（在" + (s.Grouped ? "上一步分好类的 " : " ") + s.Rows.Count + " 行里" + (where.Length > 0 ? "，符合条件的 " + rows.Length + " 行" : "") + Strange(s) + "）" + (rows.Length == 0 && where.Length > 0 ? Has(s, filter) : "") + (pick ? "" : odd); Func<DataRow, string> full = r => string.Join(" | ", s.Rows[(int)r[Nr]]);
+            if (what == "count" && rows.Length > 0 && (int)rows[0][Nr] == 0 && Crown9(s)) { rows = rows.Skip(1).ToArray(); of = "（第一行「" + s.Rows[0][0].Trim() + "」是标题，没算在内）"; }
             if (what == "count") { if (rest.Length > 0) { int at = Array.FindIndex(s.Head, x => string.Equals(x, rest, StringComparison.OrdinalIgnoreCase)); rows = rows.Where(r => s.Rows[(int)r[Nr]][at].Length > 0).ToArray(); only = "「" + rest + "」有内容的 "; } Keep(rows.Length.ToString(CultureInfo.InvariantCulture)); return only + rows.Length + " 行" + of; }
             if (pick)
             {

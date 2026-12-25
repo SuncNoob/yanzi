@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -36,7 +36,7 @@ namespace Yanzi
         public void Dispose() { file.Dispose(); }
     }
 
-    sealed class Ending { public bool Ok; public string Text; public int Seconds, Rounds, Actions; }
+    sealed class Ending { public bool Ok, Thought; public string Text, Next; public int Seconds, Rounds, Actions; public List<string> Files = new List<string>(); }       // Next: what could be done after this. Files: what is new on the disk. Thought: the answer is written for reading, not a line about what was done
 
     /// <summary>Looks, writes a few actions, and carries each one out while the next is still being written. A slower model plans alongside and checks the end.</summary>
     sealed partial class Pilot
@@ -165,7 +165,10 @@ done 已保存并关闭";
         readonly Dictionary<string, int> trodden = new Dictionary<string, int>();                       // the same screen answered with the same steps
 
         public Pilot(Eye e, Reader r, Body b, Brain m, Log l) { eye = e; reader = r; body = b; brain = m; log = l; }
-        public void Stop() { stop.Cancel(); }
+        public void Stop() { Stopped = true; stop.Cancel(); } public bool Stopped { get; private set; }       // by the person: a run that has ended is not one that was stopped
+        string stuck9; static readonly Regex blocked9 = new Regex(@"正被「.+」占着|没有权限|拒绝访问|磁盘(?:空间)?(?:满|不足|不够)|」现在连不上，");       // a step that no other step of the same kind can bring about
+        long waited;       // for the person to answer: that is not our time
+        public bool Onward;  // this goes on where the last wish was broken off: one press still takes back all of it
 
         static readonly Regex homely = new Regex(@"(?:保存|另存|存|放|写|导出)[^，。；\s]{0,4}?(?:到|在|进)\s*(?:我的|电脑)?(?<where>桌面|文档|下载)(?:上|里|中|文件夹)?[^。；]{0,12}?(?:叫做?|名为|命名为|取名为?|起名为?|文件名为?|文件名是|名字是)\s*[「""]?(?<name>[^\s「」""，。；\\/:*?<>|]+\.[A-Za-z0-9]{2,5})(?![\w])[」""]?");
 
@@ -179,7 +182,7 @@ done 已保存并关闭";
         /// <summary>One wish from beginning to end. Whatever goes wrong inside this program itself, the person hears that it was not done: nothing just vanishes.</summary>
         public Ending Run(string goal)
         {
-            long from = Clock.Ms; try { return Run8(goal); }
+            long from = Clock.Ms; if (!Onward) Undo.Begin(); try { var e = Run8(goal); string came = e.Ok && !e.Thought ? Came9(goal, e.Text) : null; if (came != null) e.Text = (e.Text ?? "").TrimEnd() + came; string spared = Spare9(goal); if (spared != null) { e.Files = Undo.Files(); if (e.Text == null || !e.Text.Contains(spared)) e.Text = (e.Text ?? "").TrimEnd() + "\n- " + spared; } return e; }
             catch (Exception e)
             {
                 foreach (var tidy in new Action[] { () => stop.Cancel(), () => Hand.Release(), () => brain.Rest(), () => body.Leave() }) try { tidy(); } catch (Exception) { }
@@ -187,23 +190,28 @@ done 已保存并关闭";
             }
         }
 
+        /// <summary>He names what is to be opened, and that is how the sentence begins. It is opened at once, while the large model still makes up its mind about the rest.</summary>
+        static readonly Regex opening1 = new Regex(@"^(?:请|麻烦你?|帮我|你?先)*\s*(?:用|使用|打开|启动|运行|在)");
+        static bool Named1(string goal) { return opening1.IsMatch(goal.Trim()) && !Person.Busy && Body.Evident(goal) != null; }
+
         Ending Run8(string goal)
         {
+            goal = Regex.Replace(goal, @"[ \t\u3000]{12,}", "            ");       // a table pasted with hundreds of blanks between its columns would keep the patterns busy for seconds
             goal = Placed(goal); long t0 = Clock.Ms; int rounds = 0, actions = 0, idle = 0, refused = 0, soonerAt = 0; Draft sooner = null; body.Goal = goal; log.Add("goal", goal);
-            body.Allow = why => Allow(goal, why); body.Spot = Spot;
-            body.Reads = Reads; body.Sees = Sees; body.Digest = (text, want) => Digest(goal, text, want); body.Think = Think; brain.Prepare(); var first = eye.Now(); known = Ways == null ? null : Ways.Like(goal); if (known != null) log.Add("known", known); else Task.Run(() => Plan(goal, Seen(first)));
+            body.Allow = why => Allow(goal, why); body.Spot = Spot; body.Handed = () => known == null && Mine9(0);
+            body.Reads = Reads; body.Sees = Sees; body.Digest = (text, want) => Digest(goal, text, want); body.Think = Think; brain.Prepare(); var first = eye.Now(); known = Ways == null ? null : Ways.Like(goal); if (known != null) log.Add("known", known); else { Begin9(goal); Task.Run(() => Plan(goal, Seen(first))); if ((Earlier != null || Must9(goal) || judging9.IsMatch(goal) && !Named1(goal)) && Mine9(12000)) return Mind9(goal, mind9, t0, rounds, actions); }
             while (true)
             {
-                if (stop.IsCancellationRequested) return End(false, "已停止", t0, rounds, actions);
-                if (Clock.Ms - t0 > MostSeconds * 1000L) return End(false, "超过 " + MostSeconds + " 秒，没有做完", t0, rounds, actions);
-                if (rounds >= MostRounds) return End(false, "试了 " + rounds + " 轮，没有做完", t0, rounds, actions);
-                if (body.Nowhere != null) return End(false, body.Nowhere, t0, rounds, actions);
+                if (stop.IsCancellationRequested) return End(false, "已停止", t0, rounds, actions); if (known == null && rounds < 3 && Mine9(rounds == 0 ? 0 : Math.Max(0, 2500 - (int)(Clock.Ms - t0)))) return Mind9(goal, mind9, t0, rounds, actions);
+                if (Clock.Ms - t0 - waited > MostSeconds * 1000L) return End(false, "超过 " + MostSeconds + " 秒，没有做完", t0, rounds, actions);
+                if (rounds >= MostRounds) return Rescue9(goal, "试了 " + rounds + " 轮，没有做完", t0, rounds, actions);
+                if (body.Nowhere != null) return Rescue9(goal, body.Nowhere, t0, rounds, actions);
                 Task<string[]> soon; if (rounds > 0 && Follow(goal, ref actions, out soon)) { var closed = Close(goal, "", "", soon, t0, rounds, actions); if (closed != null) return closed; continue; } if (stop.IsCancellationRequested) return End(false, "已停止", t0, rounds, actions);
-                if (body.Nowhere != null) return End(false, body.Nowhere, t0, rounds, actions); rounds++; body.Back(); var frame = eye.Now(); var scene = reader.Read(900, true); body.Seen = frame; body.Scene = scene; body.Witness(scene);
+                if (body.Nowhere != null) return Rescue9(goal, body.Nowhere, t0, rounds, actions); rounds++; body.Back(); var frame = eye.Now(); var scene = reader.Read(900, true); body.Seen = frame; body.Scene = scene; body.Witness(scene);
                 log.Words(rounds.ToString("00"), scene.Describe(eye.ScreenW, eye.ScreenH, 90)); var shown = Seen(frame); byte[] now = Eye.Jpeg(shown, 1280, 70, true); if (now.Length > 180000) now = Eye.Jpeg(shown, 1280, 35, true); log.Picture(rounds.ToString("00"), now);
                 if (rough.Count(x => x) >= 3) { puzzled = true; rough.Clear(); } bool deep = idle >= 2 || puzzled; puzzled = false; string model = deep ? brain.Deep : brain.Fast;       // stuck: let the slower one have a look
                 string words = Before(goal, scene, idle);
-                var lines = new BlockingCollection<string>(); var written = new List<string>(); var whole = new List<string>(); string ends = null; Task<string[]> early = null; lock (ahead) ahead.Clear(); Action<string> take = l => { Scout(goal, l, scene, now, written); var x = Grammar.Split(l).Select(Grammar.Parse).LastOrDefault(y => y != null); if (x != null && x.Verb == "done") ends = x.Text; lock (whole) whole.AddRange(Grammar.Split(l)); lines.Add(l); }; Reply reply = null; int did = 0, number = 0; string finished = null, verb = ""; bool broken = false, blind = false; if (sooner != null && rounds > soonerAt + 1) sooner = null;
+                var lines = new BlockingCollection<string>(); var written = new List<string>(); var whole = new List<string>(); string ends = null; Task<string[]> early = null; lock (ahead) ahead.Clear(); Action<string> take = l => { Scout(goal, l, scene, now, written); var x = Grammar.Split(l).Select(Grammar.Parse).LastOrDefault(y => y != null); if (x != null && x.Verb == "done") ends = x.Text; lock (whole) whole.AddRange(Grammar.Split(l)); lines.Add(l); }; Reply reply = null; int did = 0, number = 0; string finished = null, verb = ""; bool broken = false, blind = false, taken = false; if (sooner != null && rounds > soonerAt + 1) sooner = null;
                 using (var cut = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
                 {
                     var writing = Task.Run(() => { try { reply = deep ? brain.Ask(model, new[] { Brain.Turn("system", Rules), Brain.Turn("user", new object[] { Brain.Words(words), Brain.Picture(now), Brain.Words("这是现在的屏幕。接着写动作：") }) }, 400, take, cut.Token) : brain.Quick(Rules, words, "收到图就接着写动作。", now, 400, take, cut.Token); } finally { lines.CompleteAdding(); } });
@@ -221,29 +229,31 @@ done 已保存并关闭";
                         // Written before the answer to `data` or `read` was there: only {结果} can stand for it. Anything else would be a guess, so look first.
                         if (blind && !System.Text.RegularExpressions.Regex.IsMatch(a.Raw, @"\{[^{}]+\}")) { if (a.Verb == "note") continue; if (a.Verb == "type" || a.Verb == "fill" || a.Verb == "ask") { log.Add("look", "先看结果：" + a.Raw); break; } }
                         if (a.Verb == "done") { string undone = body.Undone(); if (undone != null) { past.Add("done → " + undone); log.Add("miss", undone); did++; broken = true; break; } finished = a.Text; break; }
+                        if (rounds == 1 && known == null && (!harmless9.Contains(a.Verb) || a.Verb == "open" && (Marks != null || Points9(goal) || judging9.IsMatch(goal))) && Mine9(Math.Max(0, (judging9.IsMatch(goal) ? 12000 : 2500) - (int)(Clock.Ms - t0)))) { taken = true; break; }       // before anything is changed: does this need thought?
                         if (a.Verb == "look") break; if (begun != null && a.Verb == "open") { string to = body.Leads(a.Target); bool same1 = to == begun || to == also; begun = null; if (same1) continue; }
                         if (a.Verb == "ask")
                         {
-                            string said = AskPerson == null ? null : AskPerson(a.Text); log.Add("ask", a.Text, "answer", said ?? "");
+                            string said = Ask9(new Query { Text = a.Text.Split('|')[0].Trim(), Choices = a.Text.Split('|').Skip(1).Select(x => x.Trim()).Where(x => x.Length > 0).ToArray(), At = body.Aimed });
                             if (said == null) { cut.Cancel(); return End(false, "需要你来：" + a.Text, t0, rounds, actions); }
                             past.Add("问用户：" + a.Text + " → " + said); body.Notes.Add("用户说：" + said); did++; break;
                         }
                         if (Person.Busy) { Say("你在用，我等一下"); while (Person.Busy && !stop.IsCancellationRequested) Thread.Sleep(60); past.Add("（用户自己动了一下电脑，画面可能变了）"); broken = true; break; }
                         Say(Grammar.Plain(a, scene)); if (early != null) early = null; if (a.Verb == "save" && ends != null && !body.Looping && !body.Named1(a.Target)) { string claim = ends; var asked = Asked(goal, claim, a.Raw); early = Task.Run(() => { string said = claim, no = Verdict(asked, ref said); return new[] { no, said }; }); }
                         if (sooner != null && rounds > soonerAt) sooner = null; if (a.Verb == "open" && !body.Looping) { soonerAt = rounds; sooner = Sooner(goal, a, () => { try { if (!writing.Wait(2500)) return null; } catch (AggregateException) { return null; } string[] all; lock (whole) all = whole.Skip(place).ToArray(); var acts = all.Where(l => l.Trim().Length > 0).Select(l => l.Trim().StartsWith("⏎", StringComparison.Ordinal) ? Grammar.Parse("type " + l.Trim()) : Grammar.Parse(l)).ToList(); return acts.Any(x => x == null) || acts.Count == 0 || acts.Last().Verb != "done" && acts.Last().Verb != "save" ? null : acts; }); }
-                        if (a.Verb == "open") { if (Apps.Exe(a.Target.Trim()) == "notepad") for (long t6 = Clock.Ms; Clock.Ms - t6 < 1500 && !writing.IsCompleted; Thread.Sleep(15)) { bool told6; lock (whole) told6 = whole.Skip(place + 1).Any(l => l.TrimStart().StartsWith("save ", StringComparison.OrdinalIgnoreCase)); if (told6) break; } string[] rest1; lock (whole) rest1 = whole.Skip(place + 1).ToArray(); body.Awaits(rest1.Select(Grammar.Parse).Where(x => x != null)); } var o = a.Verb == "next" ? Repeat(a) : Step(a); if (a.Verb == "open") body.Awaits(null); actions++; if (o.Ok) did++; else early = null; if (!o.Ok || o.Break) strayed = true; else if (!o.Skip) { var b5 = Grammar.Byname(a, scene); ran.Add(b5); Found5(b5); }
+                        if (a.Verb == "open") { if (Apps.Exe(a.Target.Trim()) == "notepad") for (long t6 = Clock.Ms; Clock.Ms - t6 < 1500 && !writing.IsCompleted; Thread.Sleep(15)) { bool told6; lock (whole) told6 = whole.Skip(place + 1).Any(l => l.TrimStart().StartsWith("save ", StringComparison.OrdinalIgnoreCase)); if (told6) break; } string[] rest1; lock (whole) rest1 = whole.Skip(place + 1).ToArray(); body.Awaits(rest1.Select(Grammar.Parse).Where(x => x != null)); } var o = a.Verb == "next" ? Repeat(a) : Step(a); if (a.Verb == "open") body.Awaits(null); actions++; if (o.Ok) did++; else early = null; if (!o.Ok || o.Break) strayed = !(a.Verb == "wait" && o.Ok && rounds == 1 && first1 != null && ran.Count == 1 && ran[0] == first1); /* waited for something in a window that it had not seen yet: a guess of its own, the plan is as good as before */ else if (!o.Skip) { var b5 = Grammar.Byname(a, scene); ran.Add(b5); Found5(b5); }
                         string told = Grammar.Told(a, scene), what = told + (o.Ok ? (o.Note.Length > 0 ? " → " + o.Note : " → 完成") : " → 没做成：" + o.Note); past.Add(what); log.Add(o.Ok ? "act" : "miss", what, "ms", o.Ms);
-                        if (!o.Ok || o.Note.Contains("画面没有变化")) { int n; duds.TryGetValue(told, out n); duds[told] = n + 1; }
+                        if (!o.Ok || o.Note.Contains("画面没有变化")) { int n; duds.TryGetValue(told, out n); duds[told] = n + 1; if (!o.Ok && (blocked9.IsMatch(o.Note) || n >= 1 && !body.Looping)) { stuck9 = Yanzi.Scene.Cut(what, 300); broken = true; break; } }
                         if (o.Made) puzzled = true; if (o.Break) { broken = true; break; } blind |= a.Verb == "read" || a.Verb == "get" || a.Verb == "data" || a.Verb == "calc" || a.Verb == "glean" || a.Verb == "compose"; if (o.Ok && !o.Break && !o.Note.Contains("画面没有变化")) trail.Add(what);
                     }
                     cut.Cancel(); writing.Wait();
                 }
+                if (taken) return Mind9(goal, mind9, t0, rounds, actions); if (stuck9 != null) { string why = stuck9; stuck9 = null; if (!wise && !stop.IsCancellationRequested) return Rescue9(goal, why, t0, rounds, actions); }
                 log.Add("round", rounds + (broken ? " cut short" : ""), "model", model + (reply.Live ? " live" : ""), "read", scene.Ms, "items", scene.Items.Count, "first", reply.First, "total", reply.Total, "in", reply.In, "out", reply.Out);
                 if (reply.Error != null) { log.Add("error", reply.Error); if (++refused >= 3) return End(false, "模型没有回答：" + reply.Error, t0, rounds, actions); continue; }
                 rough.Add(broken); if (rough.Count > 5) rough.RemoveAt(0);
                 refused = 0; idle = did == 0 && finished == null ? idle + 1 : 0; string step = scene.Mark() + "\n" + string.Join("\n", written); int before; trodden.TryGetValue(step, out before); trodden[step] = before + 1; string same = string.Join("\n", written); lately.Add(same); if (lately.Count > 6) lately.RemoveAt(0); if (before == 0 && written.Count > 0 && lately.Count(x => x == same) >= 3) before = 1; circling = written.Count > 0 && finished == null && before > 0 ? string.Join("；", written) : null;
-                if (circling != null) { log.Add("again", circling, "times", before + 1); if (before >= 3) return End(false, "同样的几步做了 " + (before + 1) + " 遍，画面还是老样子，先停下来", t0, rounds, actions); idle = Math.Max(idle, 2); }      // the fast one has nothing new to say here
-                if (idle >= 5) return End(false, "卡住了，没有找到能做的下一步", t0, rounds, actions);
+                if (circling != null) { log.Add("again", circling, "times", before + 1); if (before >= 2) return Rescue9(goal, "同样的几步做了 " + (before + 1) + " 遍，画面还是老样子", t0, rounds, actions); idle = Math.Max(idle, 2); }      // the fast one has nothing new to say here
+                if (idle >= 4) return Rescue9(goal, "卡住了，没有找到能做的下一步", t0, rounds, actions);
                 if (finished == null) continue;
                 if (early == null && !broken) early = Judged(sooner); var end = Close(goal, finished, ends, early, t0, rounds, actions); if (end != null) return end;
             }
@@ -252,14 +262,26 @@ done 已保存并关闭";
         /// <summary>Somebody says that the task is done: the check. Null when something is missing, and the work goes on.</summary>
         Ending Close(string goal, string finished, string ends, Task<string[]> early, long t0, int rounds, int actions)
         {
-                strayed = true; string lacks = null; bool judged = false; if (early != null) try { var said = early.Result; var parts = (said[0] ?? "").Split('，', '；', ',', ';', '。', '（', '）', '(', ')').Where(x => x.Trim().Length > 1).ToList(); bool stale = said[0] != null && parts.Count > 0 && parts.All(x => unsaved.IsMatch(x) && !other.IsMatch(x));
+                strayed = true; string lacks = null; bool judged = false; if (Spare9(goal) != null) early = null; if (early != null) try { var said = early.Result; var parts = (said[0] ?? "").Split('，', '；', ',', ';', '。', '（', '）', '(', ')').Where(x => x.Trim().Length > 1).ToList(); bool stale = said[0] != null && parts.Count > 0 && parts.All(x => unsaved.IsMatch(x) && !other.IsMatch(x));
                         judged = said[0] == null || stale || !parts.Any(x => unsaved.IsMatch(x));       // it looked before the file was saved. When that is part of what it says, look again
                         lacks = stale ? null : said[0]; if (lacks == null) finished = stale ? ends : said[1]; if (stale) log.Add("ready", "saved since then", "complaint", said[0]); } catch (AggregateException) { }
                 if (judged && lacks == null && body.Changed().Except(changed0).Any(f => !body.Agreed.Contains(f))) judged = false;        // the last step has touched a file since then: look again
                 if (!judged) lacks = body.Open1() ?? body.Unfit() ?? body.Owed() ?? Check(goal, ref finished); if (lacks == null) lacks = body.Open1() ?? body.Unfit() ?? body.Owed() ?? Differs(goal);
                 if (lacks == null) return End(true, finished.Trim().Length > 0 ? finished : "做好了", t0, rounds, actions);
                 past.Add("你说完成了，但检查发现：" + lacks); log.Add("lacks", lacks); puzzled = true;       // the fast one thought it was done, so the slower one repairs it
-                return past.Count(p => p.StartsWith("你说完成了", StringComparison.Ordinal)) >= 3 ? End(false, "没有完全做成：" + lacks, t0, rounds, actions) : null;
+                return past.Count(p => p.StartsWith("你说完成了", StringComparison.Ordinal)) >= 3 ? Rescue9(goal, "没有完全做成：" + lacks, t0, rounds, actions) : null;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex leave9 = new System.Text.RegularExpressions.Regex("(?:原来的?|原有的?|原始的?|原)(?:图片?|照片|文件|件|稿|文|表|片|那[份个张]|几[张个份])?(?:都|也|就|千万|一定)?(?:别|不要|不用|不能|不许|不)(?:去)?(?:动|改|碰|变|覆盖)|(?:别|不要|不许|不能)(?:去)?(?:动|改|碰|覆盖)(?:到|掉)?(?:我的?)?原(?!(?:来的?)?(?:顺序|次序|格式|样式|公式|内容|版式|排版|字体|颜色|标题|名字|文件名|名|价|样|意|则))|(?:保留|留着|留下)(?:好)?原(?!(?:来的?)?(?:顺序|次序|格式|样式|公式|内容|版式|排版|字体|颜色|标题|名字|文件名|名|价|样|意|则))|原(?:图|件|文件|稿|表|来的)(?:要)?(?:保留|留着|留下|保持|照旧)");
+        /// <summary>He could not find it, and it has been moved to where he wants it: which one it is and where it had been, when the last words do not say so.</summary>
+        static string Came9(string goal, string text)
+        {
+            if (!goal.Contains("找")) return null; var l = Undo.Went(); if (l.Count == 0 || l.Count > 3) return null; var o = new System.Text.StringBuilder(); foreach (var x in l) { string name = System.IO.Path.GetFileName(x.Key), dir = System.IO.Path.GetDirectoryName(x.Key), now = System.IO.Path.GetFileName(x.Value); if (System.IO.Path.GetExtension(name).Length == 0 || (text ?? "").Contains(dir)) continue; string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); if (dir.StartsWith(home, StringComparison.OrdinalIgnoreCase)) dir = dir.Substring(home.Length).TrimStart('\\').Replace("Downloads", "下载").Replace("Desktop", "桌面").Replace("Documents", "文档").Replace("Pictures", "图片"); o.Append("\n- ").Append((text ?? "").Contains(now) ? "" : now + "，").Append("原来在「").Append(dir).Append("」里"); } return o.Length == 0 ? null : o.ToString();
+        }
+        /// <summary>They said that the old files are to stay as they are, and a program has written over one when it saved: that is put right, and said.</summary>
+        string Spare9(string goal)
+        {
+            if (!leave9.IsMatch(goal)) return null; var l = Undo.Spare(p => !Coming(goal, p)); if (l.Count == 0) return null; var made = l.Where(x => x.Value != null).ToList(); string said = l.Count > 3 ? "原来的 " + l.Count + " 个都是原样" + (made.Count > 0 ? "，改好的在旁边，名字后面多了「_改」" : "") : string.Join("、", l.Select(x => System.IO.Path.GetFileName(x.Key))) + " 还是原样" + (made.Count > 0 ? "，改好的是 " + string.Join("、", made.Select(x => System.IO.Path.GetFileName(x.Value))) : ""); past.Add("程序把被改到的原件放回了原样：" + said); log.Add("spared", said); return said;
         }
 
         const int Longest = 60;     // seconds for one step. The slowest one that ever came to something took half of that
@@ -336,7 +358,7 @@ done 已保存并关闭";
 
         Ending End(bool ok, string text, long t0, int rounds, int actions)
         {
-            stop.Cancel(); brain.Rest(); Hand.Release(); body.Leave(); var e = new Ending { Ok = ok, Text = text, Seconds = (int)((Clock.Ms - t0) / 1000), Rounds = rounds, Actions = actions };
+            stop.Cancel(); brain.Rest(); Hand.Release(); body.Leave(); var e = new Ending { Ok = ok, Text = text, Seconds = (int)((Clock.Ms - t0) / 1000), Rounds = rounds, Actions = actions, Files = Undo.Files() };
             log.Add(ok ? "done" : "failed", text, "seconds", (Clock.Ms - t0) / 1000.0, "rounds", rounds, "actions", actions, "touched", Person.Touched); return e;
         }
 
@@ -480,7 +502,7 @@ done 已保存并关闭";
             Task<bool?> early; lock (ahead) if (ahead.TryGetValue(why, out early)) ahead.Remove(why);
             if (early != null) { long t = Clock.Ms; bool? known = null; try { known = early.Result; } catch (AggregateException) { } log.Add("ready", why, "waited", Clock.Ms - t); if (known == true) return true; }       // a no from before gets another look, now that the steps are done
             if (Judge(goal, why, Eye.Jpeg(Seen(eye.Now()), 1280, 70, false), null) == true) return true;
-            if (AskPerson == null) return false; string said = AskPerson("要不要" + why + "？回答 是 或 否"); return said != null && (said.Trim() == "是" || said.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase));
+            if (AskPerson == null && Pose == null) return false; string said = Ask9(new Query { Text = "要不要" + why + "？回答 是 或 否", Choices = new[] { "是", "否" }, At = body.Aimed }); return Yes9(said);
         }
 
         /// <summary>steps: what will have been done by then. null: the picture already shows how things stand.</summary>

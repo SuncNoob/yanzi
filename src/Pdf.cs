@@ -10,7 +10,7 @@ using System.Text.RegularExpressions;
 namespace Yanzi
 {
     /// <summary>The words of a PDF file, line by line, without opening it. Understood is what offices, browsers and Windows' own PDF printer write. A scanned page has no words, and a locked file is left alone.</summary>
-    sealed class Pdf
+    sealed partial class Pdf
     {
         sealed class Tag { public string Of; }                 // /Name
         sealed class Link { public int At; }                   // 12 0 R
@@ -29,10 +29,39 @@ namespace Yanzi
             try { return new Pdf().Whole(file); } catch (FormatException) { return null; } catch (ArgumentException) { return null; } catch (InvalidDataException) { return null; } catch (InvalidCastException) { return null; } catch (IndexOutOfRangeException) { return null; }
         }
 
-        static readonly Regex begins = new Regex(@"(?<!\d)(\d{1,9})\s+\d{1,5}\s+obj(?![a-z])", RegexOptions.Compiled);
-        string Whole(byte[] file)
+        /// <summary>The pictures of a scanned file, page by page, as JPEG. Empty when there are none that can be read here.</summary>
+        public static List<byte[]> Shown(byte[] file, int most)
         {
-            string s = latin.GetString(file); if (Regex.IsMatch(s, @"/Encrypt\s+\d+\s+\d+\s+R")) return null;
+            var p = new Pdf(); try { p.Whole(file); } catch (FormatException) { } catch (ArgumentException) { } catch (InvalidDataException) { } catch (InvalidCastException) { } catch (IndexOutOfRangeException) { }
+            var o = new List<byte[]>(); foreach (var f in p.things.OrderBy(x => x.Key).Select(x => x.Value).OfType<Flow>().Where(f => p.Called(f.Head, "Subtype") == "Image")) { if (o.Count >= most) break; try { var j = p.Picture(f); if (j != null) o.Add(j); } catch (ArgumentException) { } catch (InvalidCastException) { } catch (InvalidDataException) { } catch (System.Runtime.InteropServices.ExternalException) { } } return o;
+        }
+
+        byte[] Picture(Flow f) { using (var p = Plate(f)) return p == null ? null : Small(p); }
+        /// <summary>The dots of a picture that stands in the file. Null when it is too small, too large, or kept in a way that is not known here.</summary>
+        System.Drawing.Bitmap Plate(Flow f)
+        {
+            int w = (int)Number(f.Head, "Width", 0), h = (int)Number(f.Head, "Height", 0); if (w < 200 || h < 100 || (long)w * h > 60000000) return null; object how = At(f.Head, "Filter"); var steps = how is Tag ? new List<string> { ((Tag)how).Of } : how is List<object> ? ((List<object>)how).Select(Real).OfType<Tag>().Select(t => t.Of).ToList() : new List<string>(); string last = steps.LastOrDefault();
+            if (last == "DCTDecode" || last == "DCT") { var b = f.Raw; if (steps.Count > 1) b = Data(new Flow { Raw = f.Raw, Head = new Dictionary<string, object> { { "Filter", steps.Take(steps.Count - 1).Select(x => (object)new Tag { Of = x }).ToList() } } }); return new System.Drawing.Bitmap(new MemoryStream(b)); }
+            if (last != "FlateDecode" && last != "Fl" && last != null) return null; var d = Data(f); int bits = (int)Number(f.Head, "BitsPerComponent", 8), row1 = (w * bits + 7) / 8; var parms = At(f.Head, "DecodeParms") as Dictionary<string, object>; bool guess = parms != null && Number(parms, "Predictor", 1) >= 10; int over = guess ? 1 : 0, parts = 0; foreach (int n in new[] { 3, 1, 4 }) if (d.Length >= (long)((w * n * bits + 7) / 8 + over) * h) { parts = n; if (n == 3 || n == 1) break; } if (d.Length >= (long)((w * 4 * bits + 7) / 8 + over) * h && bits == 8) parts = 4; if (parts == 0 || bits != 8 && !(bits == 1 && parts == 1)) return null;
+            int line = (w * parts * bits + 7) / 8, unit = Math.Max(1, parts * bits / 8); var above = new byte[line]; var now = new byte[line]; var b1 = new System.Drawing.Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+            {
+                var into = b1.LockBits(new System.Drawing.Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.WriteOnly, b1.PixelFormat); var o = new byte[into.Stride]; for (int y = 0, at = 0; y < h; y++)
+                {
+                    int way = guess ? d[at++] : 0; Buffer.BlockCopy(d, at, now, 0, line); at += line; if (way > 0) for (int x = 0; x < line; x++) { int a = x >= unit ? now[x - unit] : 0, u = above[x], c = x >= unit ? above[x - unit] : 0, add = way == 1 ? a : way == 2 ? u : way == 3 ? (a + u) / 2 : 0; if (way == 4) { int q = a + u - c, qa = Math.Abs(q - a), qu = Math.Abs(q - u), qc = Math.Abs(q - c); add = qa <= qu && qa <= qc ? a : qu <= qc ? u : c; } now[x] = (byte)(now[x] + add); }
+                    for (int x = 0; x < w; x++) { byte r, g, k; if (parts == 3) { r = now[3 * x]; g = now[3 * x + 1]; k = now[3 * x + 2]; } else if (parts == 4) { int ink = 255 - now[4 * x + 3]; r = (byte)((255 - now[4 * x]) * ink / 255); g = (byte)((255 - now[4 * x + 1]) * ink / 255); k = (byte)((255 - now[4 * x + 2]) * ink / 255); } else r = g = k = bits == 1 ? (byte)((now[x / 8] >> (7 - x % 8) & 1) * 255) : now[x]; o[3 * x] = k; o[3 * x + 1] = g; o[3 * x + 2] = r; }
+                    System.Runtime.InteropServices.Marshal.Copy(o, 0, into.Scan0 + y * into.Stride, into.Stride); var t = above; above = now; now = t;
+                }
+                b1.UnlockBits(into); return b1;
+            }
+        }
+
+        static byte[] Small(System.Drawing.Image i) { double k = Math.Min(1.0, 1600.0 / Math.Max(i.Width, i.Height)); using (var to = new System.Drawing.Bitmap(Math.Max(1, (int)(i.Width * k)), Math.Max(1, (int)(i.Height * k)), System.Drawing.Imaging.PixelFormat.Format24bppRgb)) { using (var g = System.Drawing.Graphics.FromImage(to)) { g.Clear(System.Drawing.Color.White); g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; g.DrawImage(i, 0, 0, to.Width, to.Height); } return Eye.Encode(to, 85); } }
+
+        static readonly Regex begins = new Regex(@"(?<!\d)(\d{1,9})\s+\d{1,5}\s+obj(?![a-z])", RegexOptions.Compiled);
+        /// <summary>Takes the file apart into its numbered things. False when it is locked.</summary>
+        bool Open(byte[] file)
+        {
+            string s = latin.GetString(file); if (Regex.IsMatch(s, @"/Encrypt\s+\d+\s+\d+\s+R")) return false;
             for (var m = begins.Match(s); m.Success; )
             {
                 int i = m.Index + m.Length, n = int.Parse(m.Groups[1].Value); object o = Read(s, ref i); var head = o as Dictionary<string, object>; Skip(s, ref i);
@@ -48,7 +77,12 @@ namespace Yanzi
             {
                 string t = latin.GetString(Data(pack)); int n = (int)Number(pack.Head, "N", 0), first = (int)Number(pack.Head, "First", 0), i = 0; for (int k = 0; k < n; k++) { object a = Read(t, ref i), b = Read(t, ref i); if (!(a is double) || !(b is double)) break; int at = first + (int)(double)b; if (at < t.Length && !things.ContainsKey((int)(double)a)) things[(int)(double)a] = Read(t, ref at); }
             }
-            var pages = new List<KeyValuePair<Dictionary<string, object>, Dictionary<string, object>>>(); var root = things.Values.OfType<Dictionary<string, object>>().LastOrDefault(d => Called(d, "Type") == "Catalog"); if (root != null) Walk(At(root, "Pages") as Dictionary<string, object>, null, pages, 0);
+            return true;
+        }
+
+        string Whole(byte[] file)
+        {
+            if (!Open(file)) return null; var pages = new List<KeyValuePair<Dictionary<string, object>, Dictionary<string, object>>>(); var root = things.Values.OfType<Dictionary<string, object>>().LastOrDefault(d => Called(d, "Type") == "Catalog"); if (root != null) Walk(At(root, "Pages") as Dictionary<string, object>, null, pages, 0);
             if (pages.Count == 0) foreach (var d in things.OrderBy(x => x.Key).Select(x => x.Value).OfType<Dictionary<string, object>>().Where(d => Called(d, "Type") == "Page")) pages.Add(new KeyValuePair<Dictionary<string, object>, Dictionary<string, object>>(d, At(d, "Resources") as Dictionary<string, object>));
             var o1 = new List<string>(); foreach (var p in pages.Take(500))
             {

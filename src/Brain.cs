@@ -17,13 +17,14 @@ namespace Yanzi
         public string Text = "", Error;
         public int First, Total, In, Out;       // ms to the first word, ms to the last; tokens
         public bool Live, Mused;       // Mused: it thought, and said nothing
+        public bool Full; public string Tail = "";       // Full: it ran into the limit of one answer while it was still writing. Tail: the line it was at
         public int Status, Wait;       // what the gateway answered instead, and for how long it asks to be left alone (ms)
     }
 
     /// <summary>How one model wants to be asked. Gateways that all call themselves OpenAI compatible differ in the small print: what one of them refuses is left out from then on.</summary>
     sealed class Manner
     {
-        public bool Still = true, Count = true, Cool = true, Text = true, Old = true, Low, Blind;       // enable_thinking off; stream_options; temperature 0; modalities; max_tokens by its old name; reasoning_effort low; it cannot look at pictures
+        public bool Still = true, Budget = true, Count = true, Cool = true, Text = true, Old = true, Low, Blind;       // enable_thinking can be set; thinking_budget; stream_options; temperature 0; modalities; max_tokens by its old name; reasoning_effort low; it cannot look at pictures
         public int Extra; public double Usual;       // room for the thinking it cannot leave; ms to its first word
         public Manner Copy() { return (Manner)MemberwiseClone(); }
 
@@ -31,7 +32,7 @@ namespace Yanzi
         public Manner Bent(string why, bool omni)
         {
             var n = Copy(); Func<string, bool> says = w => Regex.IsMatch(why, w, RegexOptions.IgnoreCase);
-            if (Low && says("reasoning_effort|reasoning effort")) { n.Low = false; return n; } if (Still && says("enable_thinking|chat_template")) { n.Still = false; return n; } if (Text && omni && says("modalit")) { n.Text = false; return n; } if (Count && says("stream_options|include_usage")) { n.Count = false; return n; }
+            if (Low && says("reasoning_effort|reasoning effort")) { n.Low = false; return n; } if (Budget && says("thinking_budget|thinking budget")) { n.Budget = false; return n; } if (Still && says("enable_thinking|chat_template")) { n.Still = false; return n; } if (Text && omni && says("modalit")) { n.Text = false; return n; } if (Count && says("stream_options|include_usage")) { n.Count = false; return n; }
             if (Cool && says("temperature")) { n.Cool = false; return n; } if (Old && says("max_completion_tokens|max_tokens")) { n.Old = false; return n; }
             if (Still) n.Still = false; else if (Count) n.Count = false; else if (Text && omni) n.Text = false; else if (Cool) n.Cool = false; else if (Old) n.Old = false; else return null; return n;       // it does not say what it dislikes: the least usual goes first
         }
@@ -137,19 +138,26 @@ namespace Yanzi
             var r = Ask(Fast, new[] { Turn("user", new object[] { Sound(wav), Words("把这段话原样写成文字。只输出原话，不加解释，不回答它。") }) }, 200, null, CancellationToken.None); error = r.Error; return r.Text.Trim();
         }
 
-        /// <summary>spare: the picture only helps, the words alone will do for a model that cannot look.</summary>
-        public Reply Ask(string model, object[] messages, int most, Action<string> line, CancellationToken stop, bool spare = false)
+        /// <summary>A minute of a recording, word for word. Null when it could not be heard.</summary>
+        public string Dictated(byte[] wav, CancellationToken stop, string known = null)
+        {
+            if (known != null) { if (known.Length > 6000) known = null; else { var k = Ask(Fast, new[] { Turn("user", new object[] { Sound(wav), Words("这是一段录音里剪下来的一小截。整段录音的文字是：\n" + known + "\n\n只写出这一小截里说的话，一字不差，标点和人名、数字的写法照整段的来。前后没听到的不要补。只输出这一小截的字；没有人说话就写 〔没有人说话〕。") }) }, 200, null, stop); return k.Error != null || k.Text.Trim().Length == 0 ? null : k.Text.Trim(); } }
+            var r = Ask(Fast, new[] { Turn("user", new object[] { Sound(wav), Words("把这段录音里说的话逐字写成文字：不翻译，不概括，不补全，不回答它。换了一个人说话就另起一行。数字、日期、金额写成阿拉伯数字。听不清的地方写 〔听不清〕；从头到尾没有人说话，只写 〔没有人说话〕。") }) }, 900, null, stop); return r.Error != null || r.Text.Trim().Length == 0 ? null : r.Text.Trim();
+        }
+
+        /// <summary>spare: the picture only helps, the words alone will do for a model that cannot look. think: how many words it may think to itself first; 0 is none. whole: a line that was cut off by the limit is not handed on, it stays in Tail.</summary>
+        public Reply Ask(string model, object[] messages, int most, Action<string> line, CancellationToken stop, bool spare = false, int think = 0, bool whole = false)
         {
             var how = How(model); bool shown = Pictured(messages); Reply first = null; int bent = 0, same = 0; for (int tries = 0; ;)
             {
-                if (shown && how.Blind) { if (spare) { messages = Unseen(messages); shown = false; } else if (model != Fast && !How(Fast).Blind) return Ask(Fast, messages, most, line, stop); }
-                bool began; var r = Raced7(model, messages, most, line, stop, how, out began); if (r.Error == null) { if (r.First > 0) how.Usual = how.Usual == 0 ? r.First : how.Usual * 0.7 + r.First * 0.3; if (bent > 0) Keep(model, how); return r; }
+                if (shown && how.Blind) { if (spare) { messages = Unseen(messages); shown = false; } else if (model != Fast && !How(Fast).Blind) return Ask(Fast, messages, most, line, stop, false, 0, whole); }
+                bool began; var r = Raced7(model, messages, most, line, stop, how, out began, think, whole); if (r.Error == null) { if (r.First > 0) how.Usual = how.Usual == 0 ? r.First : how.Usual * 0.7 + r.First * 0.3; if (bent > 0) Keep(model, how); return r; }
                 if (began || stop.IsCancellationRequested || r.Status == 401 || r.Status == 403 || r.Status == 404) return r;       // nothing had been written yet, so asking again repeats nothing
                 if (r.Mused && bent < 8) { how = how.Copy(); if (how.Extra == 0) how.Low = true; how.Extra = Math.Min(16000, Math.Max(3000, how.Extra * 3)); bent++; continue; }       // all the room went into thinking
                 if (r.Status == 400 || r.Status == 415 || r.Status == 422)
                 {
                     first = first ?? r; if (shown && sightless.IsMatch(r.Error) && !how.Blind) { how = how.Copy(); how.Blind = true; Keep(model, how); if (spare || model != Fast) continue; return r; }
-                    if (same++ == 0 && !Regex.IsMatch(r.Error, "enable_thinking|stream_options|temperature|max_tokens|max_completion_tokens|modalit|reasoning_effort", RegexOptions.IgnoreCase)) continue; var next = bent < 8 ? how.Bent(r.Error, Omni(model)) : null; if (next == null) return first; how = next; bent++; continue;
+                    if (same++ == 0 && !Regex.IsMatch(r.Error, "enable_thinking|thinking_budget|stream_options|temperature|max_tokens|max_completion_tokens|modalit|reasoning_effort", RegexOptions.IgnoreCase)) continue; var next = bent < 8 ? how.Bent(r.Error, Omni(model)) : null; if (next == null) return first; how = next; bent++; continue;
                 }
                 if (tries >= 2) return r; Thread.Sleep(r.Wait > 0 ? Math.Min(20000, r.Wait) : r.Status == 429 ? 2000 + tries * 4000 : 400 + tries * 1200); tries++;
             }
@@ -159,13 +167,13 @@ namespace Yanzi
         /// One question in a hundred never gets an answer, and waiting for it once cost 45 seconds. The first word usually comes within two seconds: when nothing has come after four, the same question is asked again beside the first one.
         /// Whoever says the first word is listened to, the others are hung up on, so nothing is ever heard twice.
         /// </summary>
-        Reply Raced7(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began)
+        Reply Raced7(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, int think = 0, bool whole = false)
         {
             int won = 0, patience = (int)Math.Max(4000, how.Usual * 3); long t = Clock.Ms, spoke = 0; var cuts = new List<CancellationTokenSource>(); var runs = new List<Task<KeyValuePair<Reply, bool>>>();
             Action start = () =>
             {
                 int me = runs.Count + 1; var cut = CancellationTokenSource.CreateLinkedTokenSource(stop); cuts.Add(cut);
-                runs.Add(Task.Factory.StartNew(() => { bool b; var one = Once(model, messages, most, line, cut.Token, how, out b, () => { if (Interlocked.CompareExchange(ref won, me, 0) != 0) return false; spoke = Clock.Ms; return true; }); return new KeyValuePair<Reply, bool>(one, b); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
+                runs.Add(Task.Factory.StartNew(() => { bool b; var one = Once(model, messages, most, line, cut.Token, how, out b, () => { if (Interlocked.CompareExchange(ref won, me, 0) != 0) return false; spoke = Clock.Ms; return true; }, think, whole); return new KeyValuePair<Reply, bool>(one, b); }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default));
             };
             start(); while (true)
             {
@@ -178,11 +186,11 @@ namespace Yanzi
             }
         }
 
-        Reply Once(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, Func<bool> mine)
+        Reply Once(string model, object[] messages, int most, Action<string> line, CancellationToken stop, Manner how, out bool began, Func<bool> mine, int think = 0, bool whole = false)
         {
             var r = new Reply(); began = false; long t = Clock.Ms; var all = new StringBuilder(); var open = new StringBuilder(); var plain = new StringBuilder(); var head = new StringBuilder(); int thought = 0; bool heard = false, mused = false; string ended = null;
-            var body = new Dictionary<string, object> { { "model", model }, { "messages", messages }, { "stream", true }, { how.Old ? "max_tokens" : "max_completion_tokens", most + how.Extra } };
-            if (how.Count) body["stream_options"] = new Dictionary<string, object> { { "include_usage", true } }; if (how.Cool) body["temperature"] = 0; if (how.Still) body["enable_thinking"] = false; if (how.Low) body["reasoning_effort"] = "low"; if (how.Text && Omni(model)) body["modalities"] = new[] { "text" };
+            var body = new Dictionary<string, object> { { "model", model }, { "messages", messages }, { "stream", true }, { how.Old ? "max_tokens" : "max_completion_tokens", most + think + how.Extra } };
+            if (how.Count) body["stream_options"] = new Dictionary<string, object> { { "include_usage", true } }; if (how.Cool) body["temperature"] = 0; if (how.Still) { body["enable_thinking"] = think > 0; if (think > 0 && how.Budget) body["thinking_budget"] = think; } if (how.Low && think == 0) body["reasoning_effort"] = "low"; if (how.Text && Omni(model)) body["modalities"] = new[] { "text" };
             Func<bool> life = () => { if (heard) return true; if (!mine()) return false; heard = true; r.First = (int)(Clock.Ms - t); return true; };       // thinking counts as a sign of life, so nobody else is asked meanwhile
             Func<string, bool> say = bit =>       // false when somebody else was faster
             {
@@ -224,7 +232,7 @@ namespace Yanzi
                             if (thought == 0 && head.Length > 0) { thought = 2; string left = head.ToString(); head.Length = 0; if (life()) { all.Append(left); open.Append(left); } }
                         }
                     }
-                    if (line != null && open.Length > 0) line(open.ToString()); if (r.Error == null && all.Length == 0 && (mused || ended == "length")) { r.Mused = true; r.Error = "只想了，没有回答"; }
+                    r.Full = r.Error == null && all.Length > 0 && (ended == "length" || ended == null && r.Out >= most); if (r.Full) r.Tail = open.ToString(); if (line != null && open.Length > 0 && !(whole && r.Full)) line(open.ToString()); if (r.Error == null && all.Length == 0 && (mused || ended == "length")) { r.Mused = true; r.Error = "只想了，没有回答"; }
                 }
                 catch (AggregateException e) { if (!stop.IsCancellationRequested) r.Error = limit.IsCancellationRequested ? "没有按时回答" : Root(e); }
                 catch (IOException e) { if (!stop.IsCancellationRequested) r.Error = e.Message; }

@@ -28,7 +28,8 @@ namespace Yanzi
 
         /// <summary>The key would go through the open net readable for everybody.</summary>
         public static bool Bare(string url) { Uri a; return Uri.TryCreate(url, UriKind.Absolute, out a) && a.Scheme == "http" && !Near(a.Host); }
-        static bool Near(string host) { return host.IndexOf('.') < 0 || Regex.IsMatch(host, @"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)|\.(?:local|lan|internal|localhost)$", RegexOptions.IgnoreCase); }
+        /// <summary>A computer of their own, or one in the same house.</summary>
+        public static bool Near(string host) { return host.IndexOf('.') < 0 || Regex.IsMatch(host, @"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.)|\.(?:local|lan|internal|localhost)$", RegexOptions.IgnoreCase); }
     }
 
     /// <summary>Where the models are and how to get in. A key pasted here is encrypted by Windows for this account on this computer, and is never written to a log.</summary>
@@ -47,7 +48,7 @@ namespace Yanzi
         public static void Save(Door d)
         {
             var o = new Dictionary<string, object> { { "url", d.Url }, { "deep", d.Deep }, { "fast", d.Fast } }; if (d.Live != null) o["live"] = d.Live.Value; if (d.Blind) o["blind"] = true; File.WriteAllText(kept, json.Serialize(o), new UTF8Encoding(false));
-            if (d.Key.Length > 0) File.WriteAllBytes(secret, ProtectedData.Protect(Encoding.UTF8.GetBytes(d.Key), null, DataProtectionScope.CurrentUser)); else File.Delete(secret);
+            if (d.Key.Length > 0 && d.Key == Environment.GetEnvironmentVariable("WUYING_AI_KEY")) return; /* lent for this run only: that one is not kept */ if (d.Key.Length > 0) File.WriteAllBytes(secret, ProtectedData.Protect(Encoding.UTF8.GetBytes(d.Key), null, DataProtectionScope.CurrentUser)); else File.Delete(secret);
         }
 
         static bool ready;

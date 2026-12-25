@@ -13,6 +13,9 @@ namespace Yanzi
     /// <summary>Moves, copies and renames files the way Explorer does, so that ctrl+z there takes it back, and never onto a file that is there already.</summary>
     static class Disk
     {
+        /// <summary>A folder of somebody who does not exist on this computer (C:\Users\name\Desktop) means the one of the person who is here.</summary>
+        internal static string Theirs9(string s) { return string.IsNullOrEmpty(s) || s.IndexOf(@"\Users\", StringComparison.OrdinalIgnoreCase) < 0 ? s : Regex.Replace(s, @"[A-Za-z]:\\Users\\[^\\/:*?""<>|\r\n⏎]{1,40}(?=\\)", m => Directory.Exists(m.Value) ? m.Value : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), RegexOptions.IgnoreCase); }
+
         static readonly Regex apart = new Regex(@"\s*[,，、;；]\s*|(?<=\.\w{1,6})\s+(?=\S)|(?<=」)\s*(?=「)"), counter = new Regex("\uE010(\\d*)\uE011"), order = new Regex(@"\{\s*(?:序号|编号|数字|顺序号|index|num|n|i|#)\s*(?:[:：]\s*(\d+))?\s*\}", RegexOptions.IgnoreCase);
         static bool There(string p) { return File.Exists(p) || Directory.Exists(p); }
         static bool Alike(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
@@ -56,6 +59,12 @@ namespace Yanzi
 
         static int Do(uint what, List<string> from, List<string> to) { var op = new Native.SHFILEOPSTRUCT { func = what, from = string.Join("\0", from) + "\0\0", to = string.Join("\0", to) + "\0\0", flags = 0x40 | 0x10 | 0x200 | 0x400 | 0x4 | 1 /* 0x4: without its own progress window, which now and then came to the front and took the place of the folder */ }; return Native.SHFileOperation(ref op); }
 
+        /// <summary>Which program holds a file that would not move. Without the reason nobody can think of another way.</summary>
+        static string Why(IEnumerable<string> files) { var l = files.Where(File.Exists).Take(20).ToArray(); string who = l.Length == 0 ? null : Stuff.Holder(l); return who == null ? "" : "。正被「" + who + "」占着，它不关就改不动、移不走，复制可以"; }
+
+        /// <summary>Into the recycle bin, from where it can be taken back.</summary>
+        internal static bool Bin(List<string> files) { Mine(files, "删"); return Do(3, files, new List<string>()) == 0 && !files.Any(There); }
+
         static string Rest(string dir, int most) { return Scene.Cut(string.Join("、", Directory.GetFileSystemEntries(dir).Select(Path.GetFileName)), most); }
 
         /// <summary>Puts files into a folder, which is made when it is missing, or one file under a new name. gone: every file with its new place.</summary>
@@ -64,8 +73,8 @@ namespace Yanzi
             string verb = copy ? "复制" : "移动", target = Full(into, here).TrimEnd('\\'); var none = new List<string>(); var files = Find(what, here, none, true).Where(f => !Alike(f, target)).ToList(); if (files.Count == 0) throw new Miss("没有找到 " + string.Join("、", none.DefaultIfEmpty(what))); if (none.Count > 0) throw new Miss("没有找到 " + string.Join("、", none) + "，一个都没有" + verb);
             bool named = files.Count == 1 && File.Exists(files[0]) && !Directory.Exists(target) && Path.GetExtension(target).Length > 1 && (Alike(Path.GetExtension(target), Path.GetExtension(files[0])) || Regex.IsMatch(target, @"\.[A-Za-z]\w{1,4}$") && !into.TrimEnd().EndsWith("\\", StringComparison.Ordinal)); string dir = named ? Path.GetDirectoryName(target) : target;
             Mine(copy ? new List<string> { target } : files.Concat(new[] { target }).ToList(), verb); var places = files.Select(f => named ? target : Path.Combine(target, Path.GetFileName(f))).ToList(); if (!named && files.Any(f => Directory.Exists(f) && (target + "\\").StartsWith(f + "\\", StringComparison.OrdinalIgnoreCase))) throw new Miss("不能把文件夹放进它自己里面");
-            var clash = places.Where(There).Select(Path.GetFileName).ToList(); if (clash.Count > 0) { lock (inway4) foreach (var p in places.Where(There)) inway4.Add(p); throw new Miss("那里已经有同名的 " + string.Join("、", clash) + "，没有" + verb + "。盖掉原来就有的文件我不做，也不要给它改名让位：没有同名的照样" + verb + "，这几个最后说明没有" + verb); } if (files.Count > 200) many(files.Count, dir); bool made = !Directory.Exists(dir); if (made) Directory.CreateDirectory(dir);
-            int r = Do(copy ? 2u : 1u, files, places); var bad = Enumerable.Range(0, files.Count).Where(i => !There(places[i]) || copy != There(files[i]) || copy && File.Exists(files[i]) && new FileInfo(files[i]).Length != new FileInfo(places[i]).Length).Select(i => Path.GetFileName(files[i])).ToList(); for (int i = 0; i < files.Count; i++) if (There(places[i])) gone[files[i]] = places[i]; if (r != 0 || bad.Count > 0) throw new Miss("没有全部" + verb + "成，没成的：" + string.Join("、", bad.DefaultIfEmpty("系统说错误 " + r)));
+            var clash = places.Where(There).Select(Path.GetFileName).ToList(); if (clash.Count > 0) { lock (inway4) foreach (var p in places.Where(There)) inway4.Add(p); throw new Miss("那里已经有同名的 " + string.Join("、", clash) + "，没有" + verb + "。盖掉原来就有的文件我不做，也不要给它改名让位：没有同名的照样" + verb + "，这几个最后说明没有" + verb); } if (files.Count > 200) many(files.Count, dir); bool made = !Directory.Exists(dir); if (made) { Directory.CreateDirectory(dir); Undo.Made(dir); }
+            int r = Do(copy ? 2u : 1u, files, places); var bad = Enumerable.Range(0, files.Count).Where(i => !There(places[i]) || copy != There(files[i]) || copy && File.Exists(files[i]) && new FileInfo(files[i]).Length != new FileInfo(places[i]).Length).Select(i => Path.GetFileName(files[i])).ToList(); for (int i = 0; i < files.Count; i++) if (There(places[i])) gone[files[i]] = places[i]; if (r != 0 || bad.Count > 0) throw new Miss("没有全部" + verb + "成，没成的：" + string.Join("、", bad.DefaultIfEmpty("系统说错误 " + r)) + Why(files.Where(f => bad.Contains(Path.GetFileName(f)))));
             string list = string.Join("、", files.Take(20).Select(Path.GetFileName)) + (files.Count > 20 ? " 等" : ""), old = Path.GetDirectoryName(files[0]); return (made ? "新建了文件夹 " + Path.GetFileName(dir) + "，" : "") + verb + "了 " + files.Count + " 个：" + list + (named ? "，新名字 " + Path.GetFileName(target) : "") + (copy ? "，在 " + dir + "；原来的都还在" : "；原处还有：" + Rest(old, 160));
         }
 
@@ -124,7 +133,7 @@ namespace Yanzi
             }
             lock (inway4) if (!Move4 && olds.Any(o => inway4.Contains(o))) throw new Miss("没有做：给「" + string.Join("」、「", olds.Where(o => inway4.Contains(o)).Take(6).Select(Path.GetFileName)) + "」改名让位。用户没有这样要求，多出来的文件也是错的。这几个最后说明没有盖掉"); Mine(olds, "改名"); if (news.Distinct(StringComparer.OrdinalIgnoreCase).Count() < news.Count) throw new Miss("有两个新名字是一样的，没有改"); var clash = news.Where(n => There(n) && !olds.Contains(n, StringComparer.OrdinalIgnoreCase)).Select(Path.GetFileName).ToList(); if (clash.Count > 0) throw new Miss("已经有叫 " + string.Join("、", clash) + " 的，没有改"); if (olds.SequenceEqual(news)) return "本来就叫这个名字"; if (olds.Count > 200) many(olds.Count, here);
             var from = olds; int r = 0; if (Enumerable.Range(0, olds.Count).Any(i => !Alike(olds[i], news[i]) && olds.Contains(news[i], StringComparer.OrdinalIgnoreCase))) { from = olds.Select((f, i) => Path.Combine(Path.GetDirectoryName(f), "~yz" + i + "~" + Path.GetExtension(f))).ToList(); r = Do(1, olds, from); }       // a name that another one of them still has
-            if (r == 0) r = Do(1, from, news); var bad = Enumerable.Range(0, olds.Count).Where(i => !There(news[i])).Select(i => Path.GetFileName(olds[i])).ToList(); if (r != 0 || bad.Count > 0) throw new Miss("没有全部改成，没成的：" + string.Join("、", bad)); for (int i = 0; i < olds.Count; i++) gone[olds[i]] = news[i];
+            if (r == 0) r = Do(1, from, news); var bad = Enumerable.Range(0, olds.Count).Where(i => !There(news[i])).Select(i => Path.GetFileName(olds[i])).ToList(); if (r != 0 || bad.Count > 0) throw new Miss("没有全部改成，没成的：" + string.Join("、", bad) + Why(olds.Where(There))); for (int i = 0; i < olds.Count; i++) gone[olds[i]] = news[i];
             return "改好了" + (olds.Count > 1 ? " " + olds.Count + " 个" : "") + "：" + string.Join("、", said.Take(12)) + (said.Count > 12 ? " 等" : "") + (kept != null ? "（扩展名 " + kept + " 没有变）" : "") + (turned != null ? "（扩展名变了：" + turned + "）" : "") + left1 + "；现在这里有：" + Rest(Path.GetDirectoryName(news[0]), 200);
         }
     }
