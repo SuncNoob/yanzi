@@ -72,7 +72,7 @@ namespace Yanzi
         static string Levels(string tag, double size, bool bold, bool points) { var b = new StringBuilder("<p:" + tag + ">"); for (int i = 1; i <= (points ? 5 : 1); i++) b.Append("<a:lvl" + i + "pPr marL=\"" + (points ? E(22 + 20 * (i - 1)) : 0) + "\" indent=\"" + (points ? -E(i == 1 ? 22 : 18) : 0) + "\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:spcBef><a:spcPts val=\"" + (points ? 1000 : 0) + "\"/></a:spcBef>" + (points ? "<a:buClr><a:schemeClr val=\"accent1\"/></a:buClr><a:buFont typeface=\"Arial\"/><a:buChar char=\"•\"/>" : "<a:buNone/>") + "<a:defRPr sz=\"" + (int)((size - (i - 1) * 2) * 100) + "\"" + (bold ? " b=\"1\"" : "") + " kern=\"1200\">" + Colour("tx1") + "<a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl" + i + "pPr>"); return b + "</p:" + tag + ">"; }
 
         /// <summary>A picture as it goes into the file: the right way up, and not larger than a screen shows.</summary>
-        static byte[] Shot(string path, out Size size, out string end)
+        internal static byte[] Shot(string path, out Size size, out string end)
         {
             using (var p = Make.Upright(path)) { double k = Math.Min(1, 2200.0 / Math.Max(p.Width, p.Height)); size = new Size(Math.Max(1, (int)(p.Width * k)), Math.Max(1, (int)(p.Height * k))); bool clear = Image.IsAlphaPixelFormat(p.PixelFormat) || path.EndsWith(".png", StringComparison.OrdinalIgnoreCase); end = clear ? ".png" : ".jpg"; using (var d = Make.Drawn(p, new Rectangle(0, 0, p.Width, p.Height), size.Width, size.Height, !clear)) { byte[] b = Make.As(d, end); if (clear && b.Length > 1500000) { end = ".jpg"; b = Make.As(d, end); } return b; } }
         }

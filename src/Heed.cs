@@ -63,7 +63,7 @@ namespace Yanzi
         bool Heeded8()
         {
             if (!turned8 && free8.IsSet) return false; bool any = false; while (!free8.IsSet && !stop.IsCancellationRequested) { string why = why8; Idle8(); if (stop.IsCancellationRequested) return false; any = true; Afresh8(screen9 || !wise || why == null); past.Add(why ?? "（他自己动了一会儿电脑，现在交还给你。先看清楚变了什么，再接着做；他已经做好的不要重做，也不要改回去）"); }
-            turned8 = false; lock (heard8) while (heard8.Count > 0) { string w = heard8.Dequeue(); said8.Add(w); past.Add("他插话说：" + w); log.Add("heard", w); Meter.Count("words"); body.Notes.Add("用户说：" + w); if (Body.Hands9(w)) body.Handing = true; any = anew8 = true; meant = null; looked9 = false; first9 = null; dry8 = weight8 = strikes8 = 0; owed9 = parting9 = last9 = false; } return any;
+            turned8 = false; lock (heard8) while (heard8.Count > 0) { string w = heard8.Dequeue(); Again9(w); said8.Add(w); past.Add("他插话说：" + w); log.Add("heard", w); Meter.Count("words"); body.Notes.Add("用户说：" + w); if (Body.Hands9(w)) body.Handing = true; any = anew8 = true; meant = null; looked9 = false; first9 = null; dry8 = weight8 = strikes8 = 0; owed9 = parting9 = last9 = false; } return any;
         }
         /// <summary>Whether something was said that nobody has taken in yet.</summary>
         bool Spoken8 { get { lock (heard8) return heard8.Count > 0; } }

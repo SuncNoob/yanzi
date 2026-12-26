@@ -1,7 +1,7 @@
 ﻿# all.ps1 : the checks that need no model, no internet and no screen, five at a time. Build first. Ends with "all well", or with the lines that are wrong.
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $bad = 0
 if (-not (Test-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'yanzi.exe'))) { 'build first: build.ps1'; exit 1 }
-$rounds = ('plans', 'tables', 'gate', 'facts', 'js'), ('make', 'more', 'cells', 'pages', 'later'), ('slim', 'deck', 'codes', 'fuzz', 'talk'), @('stall')
+$rounds = ('plans', 'tables', 'gate', 'facts', 'js'), ('make', 'more', 'cells', 'pages', 'later'), ('slim', 'deck', 'codes', 'fuzz', 'talk'), ('stall', 'files')
 foreach ($round in $rounds) {
   $running = foreach ($t in $round) {
     $out = Join-Path $env:TEMP "yanzi-$t-$PID.out"; $with = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\$t.ps1`"") + @(if ($t -eq 'slim') { '-Quick' })
