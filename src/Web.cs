@@ -87,14 +87,15 @@ namespace Yanzi
         /// <summary>Waits until the page in front has loaded and there is something on it. False when that takes too long. from: the address of the page that is being left; for as long as it still stands there, the new one has not come.</summary>
         bool Loaded(int ms, string from = null)
         {
-            long shown = -1; bool woke = false; for (long t = Clock.Ms, calm = -1; ; Nap.For(30))
+            long shown = -1; bool woke = false; long look = Clock.Ms + 3500; for (long t = Clock.Ms, calm = -1; ; Nap.For(30))
             {
                 var front = Beneath(Windows.Describe(Native.GetForegroundWindow())); if (!Web(front)) return true; if (from == null && endless == front.Handle + front.Title) { Entire(front); return true; } long t1 = Clock.Ms; int letters = reader.Page(front.Handle); long t2 = Clock.Ms; bool turning = Turning(front); if (Environment.GetEnvironmentVariable("YANZI_TIMES") != null) Console.WriteLine("  page at " + (t1 - t) + ": " + letters + " letters in " + (t2 - t1) + " ms, " + (turning ? "turning" : "still") + " after " + (Clock.Ms - t2)); if (letters > 0 && !turning) { endless = null; Entire(front); return true; }
                 if (turning) calm = -1; else if (calm < 0) calm = Clock.Ms; if (letters > 0 && shown < 0 && (from == null || Address() != from)) shown = Clock.Ms; if (turning && shown >= 0 && Near8(front)) return true;
                 if (letters == 0 && calm >= 0 && Clock.Ms - calm > 1500) { Entire(front); return true; }       // a page of nothing but pictures
                 if (shown >= 0 && !woke && Clock.Ms - shown > 1300) { woke = true; reader.Wake(front.Handle); Nap.Fixed(260); letters = reader.Page(front.Handle); if (letters >= 800) { endless = front.Handle + front.Title; return true; } }
                 if (shown >= 0 && letters > 200 && Clock.Ms - shown > 2500) { endless = front.Handle + front.Title; Entire(front); return true; }       // one that never stops loading
-                if (Clock.Ms - t > ms) { bool some = Entire(front); if (some) endless = front.Handle + front.Title; return some; }
+                if (letters < 200 && turning && from == null && Clock.Ms > look) { look = Clock.Ms + 900; if (letters < 0 ? Clock.Ms - t > 5000 : Hidden(front) > 1500) { endless = front.Handle + front.Title; return true; } }       // a game: all picture and no words, and the advertisements beside it never stop loading
+                if (Clock.Ms - t > ms) { bool some = Entire(front); endless = front.Handle + front.Title; return some; }
             }
         }
 
@@ -123,6 +124,7 @@ namespace Yanzi
         void Follow(Outcome o, string from)
         {
             var front = Beneath(Windows.Describe(Native.GetForegroundWindow())); if (!Web(front) || !Turning(front) && reader.Page(front.Handle) > 0) return;
+            if (endless == front.Handle + front.Title) { long t = Clock.Ms; while (Clock.Ms - t < 450 && Address() == from) Nap.For(30); if (Address() == from) { eye.Settle(eye.Latest, 100, 100, 600); return; } }       // it was still loading before the press, so that says nothing about the press
             if (!Loaded(9000, from)) Add(o, "网页还没加载完"); else eye.Settle(eye.Latest, 120, 120, 900);
         }
 

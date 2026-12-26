@@ -29,7 +29,7 @@ namespace Yanzi
         static readonly Regex picture = new Regex(@"^\s*(?:[-*•·]\s+)?!\[[^\]]*\]\((?<f>.+)\)\s*$");
         static string Lies(string at)
         {
-            at = at.Trim().Trim('"', '<', '>').Trim(); if (at.StartsWith("file://", StringComparison.OrdinalIgnoreCase)) at = new Uri(at).LocalPath; if (Regex.IsMatch(at, "^https?://", RegexOptions.IgnoreCase)) throw new Miss("图「" + Scene.Cut(at, 80) + "」还在网上，放不进去。先存到电脑上，再写电脑上的路径"); if (!File.Exists(at)) throw new Miss("没有这张图：" + at + "。先存好它，或者把这一行去掉"); return at;
+            at = at.Trim().Trim('"', '<', '>').Trim(); if (at.StartsWith("file://", StringComparison.OrdinalIgnoreCase)) at = new Uri(at).LocalPath; if (Regex.IsMatch(at, "^https?://", RegexOptions.IgnoreCase)) { string here = Look.Picture(at, 9000); if (here == null) throw new Miss("图「" + Scene.Cut(at, 80) + "」取不下来，放不进去。换一张，或者把这一行去掉"); return here; } if (!File.Exists(at)) throw new Miss("没有这张图：" + at + "。先存好它，或者把这一行去掉"); return at;
         }
         /// <summary>How many pictures a written text brings with it.</summary>
         internal static int Pictures(string text) { return Regex.IsMatch(text, @"<(?:html|body|table|p|h1)\b", RegexOptions.IgnoreCase) ? 0 : text.Replace("\r\n", "\n").Split('\n').Count(x => picture.IsMatch(x)); }

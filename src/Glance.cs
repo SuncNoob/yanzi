@@ -24,7 +24,7 @@ namespace Yanzi
     /// </summary>
     static class Glance
     {
-        internal sealed class Row { public string Text; public Rectangle Box; public int Parts; }
+        internal sealed class Row { public string Text; public Rectangle Box; public int Parts; public List<KeyValuePair<string, Rectangle>> Bits = new List<KeyValuePair<string, Rectangle>>(); }       // Bits: each word of it, and where it stands
         static int none; static readonly ConcurrentBag<object> idle = new ConcurrentBag<object>(); static readonly SemaphoreSlim room = new SemaphoreSlim(4);       // a reader takes one picture at a time, so there are up to four of them
         /// <summary>This Windows does not read pictures.</summary>
         public static bool Blind { get { return none > 2; } }
@@ -55,8 +55,8 @@ namespace Yanzi
                 s.Seek(0); var d = Wait(BitmapDecoder.CreateAsync(s)); if (d.PixelWidth > OcrEngine.MaxImageDimension || d.PixelHeight > OcrEngine.MaxImageDimension) return null; using (var b = Wait(d.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)))
                     foreach (var line in Wait(reader.RecognizeAsync(b)).Lines)
                     {
-                        var t = new StringBuilder(); var box = Rectangle.Empty; double right = 0; foreach (var w in line.Words) { var r = w.BoundingRect; var one = new Rectangle((int)r.X, (int)r.Y, Math.Max(1, (int)r.Width), Math.Max(1, (int)r.Height)); if (t.Length > 0 && (r.X - right > one.Height * 0.45 || latin(t[t.Length - 1]) && w.Text.Length > 0 && latin(w.Text[0]) && r.X - right > one.Height * 0.12)) t.Append(' '); t.Append(w.Text); right = r.X + r.Width; box = box.IsEmpty ? one : Rectangle.Union(box, one); }
-                        if (t.Length > 0 && !box.IsEmpty) parts.Add(new Row { Text = t.ToString(), Box = box, Parts = 1 });
+                        var t = new StringBuilder(); var box = Rectangle.Empty; double right = 0; var bits = new List<KeyValuePair<string, Rectangle>>(); foreach (var w in line.Words) { var r = w.BoundingRect; var one = new Rectangle((int)r.X, (int)r.Y, Math.Max(1, (int)r.Width), Math.Max(1, (int)r.Height)); if (t.Length > 0 && (r.X - right > one.Height * 0.45 || latin(t[t.Length - 1]) && w.Text.Length > 0 && latin(w.Text[0]) && r.X - right > one.Height * 0.12)) t.Append(' '); t.Append(w.Text); bits.Add(new KeyValuePair<string, Rectangle>(w.Text, one)); right = r.X + r.Width; box = box.IsEmpty ? one : Rectangle.Union(box, one); }
+                        if (t.Length > 0 && !box.IsEmpty) parts.Add(new Row { Text = t.ToString(), Box = box, Parts = 1, Bits = bits });
                     }
             }
             return Joined(parts);
@@ -67,7 +67,24 @@ namespace Yanzi
         internal static List<Row> Joined(List<Row> parts)
         {
             var rows = new List<List<Row>>(); foreach (var p in parts.OrderBy(x => x.Box.Top + x.Box.Height / 2)) { List<Row> best = null; foreach (var r in rows) { int top = r.Min(x => x.Box.Top), bottom = r.Max(x => x.Box.Bottom), over = Math.Min(bottom, p.Box.Bottom) - Math.Max(top, p.Box.Top); if (over * 2 > Math.Min(bottom - top, p.Box.Height) && Math.Min(bottom - top, p.Box.Height) * 3 > Math.Max(bottom - top, p.Box.Height) && !r.Any(x => x.Box.Left < p.Box.Right && p.Box.Left < x.Box.Right)) best = r; } if (best != null) best.Add(p); else rows.Add(new List<Row> { p }); }
-            return rows.Select(r => { var l = r.OrderBy(x => x.Box.Left).ToList(); var s = new StringBuilder(l[0].Text); for (int i = 1; i < l.Count; i++) s.Append(l[i].Box.Left - l[i - 1].Box.Right > l[i].Box.Height * 1.2 ? " | " : " ").Append(l[i].Text); return new Row { Text = s.ToString(), Box = l.Select(x => x.Box).Aggregate(Rectangle.Union), Parts = l.Count }; }).OrderBy(x => x.Box.Top).ToList();
+            return rows.Select(r => { var l = r.OrderBy(x => x.Box.Left).ToList(); var s = new StringBuilder(l[0].Text); for (int i = 1; i < l.Count; i++) s.Append(l[i].Box.Left - l[i - 1].Box.Right > l[i].Box.Height * 1.2 ? " | " : " ").Append(l[i].Text); return new Row { Text = s.ToString(), Box = l.Select(x => x.Box).Aggregate(Rectangle.Union), Parts = l.Count, Bits = l.SelectMany(x => x.Bits).ToList() }; }).OrderBy(x => x.Box.Top).ToList();
+        }
+        static string Bare9(string t) { return Regex.Replace(t.Normalize(NormalizationForm.FormKC), @"[\W_]+", "").ToLowerInvariant(); }
+        /// <summary>Where some words stand: the very words, or, when they are long enough for that, what differs from them by a misread letter or two. Empty when they are not there.</summary>
+        internal static Rectangle Where(List<Row> rows, string words, Func<Rectangle, bool> rather = null)
+        {
+            var l = Every(rows, words); if (rather != null && l.Any(x => rather(x.Key))) l.RemoveAll(x => !rather(x.Key)); if (l.Count == 0) return Rectangle.Empty; int least = l.Min(x => x.Value); int tall = l.Where(x => x.Value == least).Max(x => x.Key.Height); return l.Where(x => x.Value == least && x.Key.Height * 5 >= tall * 4).OrderBy(x => x.Key.Y).ThenBy(x => x.Key.X).First().Key;       // what stands there several times is meant where it stands largest, and first
+        }
+        /// <summary>All places where these words stand, each with the number of letters that were read otherwise.</summary>
+        internal static List<KeyValuePair<Rectangle, int>> Every(List<Row> rows, string words)
+        {
+            var o = new List<KeyValuePair<Rectangle, int>>(); string want = Bare9(words); if (rows == null || want.Length == 0) return o; int most = want.Length < 4 ? 0 : want.Length / 5; foreach (var r in rows)
+            {
+                var all = new StringBuilder(); var of = new List<KeyValuePair<int, int>>(); for (int i = 0; i < r.Bits.Count; i++) { string b = Bare9(r.Bits[i].Key); for (int k = 0; k < b.Length; k++) of.Add(new KeyValuePair<int, int>(i, k * 1000 / b.Length)); all.Append(b); } string s = all.ToString(); if (s.Length == 0) continue; var hits = new List<int[]>(); for (int i = s.IndexOf(want, StringComparison.Ordinal); i >= 0; i = i + want.Length >= s.Length ? -1 : s.IndexOf(want, i + want.Length, StringComparison.Ordinal)) hits.Add(new[] { i, i + want.Length - 1, 0 });
+                if (hits.Count == 0 && most > 0) { int from = 0, to = 0, off = int.MaxValue; var cost = new int[want.Length + 1]; var start = new int[want.Length + 1]; for (int i = 0; i <= want.Length; i++) cost[i] = i; for (int j = 0; j < s.Length; j++) { int left = cost[0], was = start[0]; cost[0] = 0; start[0] = j + 1; for (int i = 1; i <= want.Length; i++) { int up = cost[i], us = start[i], c = left + (want[i - 1] == s[j] ? 0 : 1), cs = i == 1 ? j : was; if (up + 1 < c) { c = up + 1; cs = us; } if (cost[i - 1] + 1 < c) { c = cost[i - 1] + 1; cs = start[i - 1]; } left = up; was = us; cost[i] = c; start[i] = cs; } if (cost[want.Length] < off) { off = cost[want.Length]; from = Math.Min(start[want.Length], j); to = j; } } if (off <= most) hits.Add(new[] { from, to, off }); }
+                foreach (var h in hits) { Rectangle box = Rectangle.Empty; for (int k = h[0]; k <= h[1]; k++) { var bit = r.Bits[of[k].Key].Value; int len = Math.Max(1, Bare9(r.Bits[of[k].Key].Key).Length), x = bit.X + bit.Width * of[k].Value / 1000; var one = new Rectangle(x, bit.Y, Math.Max(1, bit.Width / len + 1), bit.Height); box = box.IsEmpty ? one : Rectangle.Union(box, one); } o.Add(new KeyValuePair<Rectangle, int>(box, h[2])); }
+            }
+            return o;
         }
         static int Weight(string t) { return t.Count(char.IsLetterOrDigit); }
 

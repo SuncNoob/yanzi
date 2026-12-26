@@ -41,6 +41,10 @@ namespace Yanzi
         public static bool Taken { get { int n = Volatile.Read(ref strikes); return n >= 6 || n > 0 && Interlocked.Read(ref last) - Interlocked.Read(ref spell) > 6000; } }
         /// <summary>When they last pressed a key or a button of the mouse on something that is not ours: then the screen may be another one than it was.</summary>
         public static long Struck { get { return Interlocked.Read(ref struck); } }
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, bool> inside = new System.Collections.Concurrent.ConcurrentDictionary<IntPtr, bool>();
+        /// <summary>Whether they have pressed, scrolled or typed in this window since the job began.</summary>
+        public static bool In(IntPtr window) { return inside.ContainsKey(window); }
+        public static void Out() { inside.Clear(); }
         static readonly uint me9 = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
         static bool Ours(IntPtr window) { uint pid; Native.GetWindowThreadProcessId(window, out pid); return pid == me9; }
         static void Noted(bool strike) { long now = Clock.Ms; if (now - Interlocked.Read(ref last) > 5000) { Interlocked.Exchange(ref spell, now); Volatile.Write(ref strikes, 0); } Interlocked.Exchange(ref last, now); Interlocked.Increment(ref Touched); if (strike) { Interlocked.Increment(ref strikes); Interlocked.Exchange(ref struck, now); } }
@@ -62,7 +66,7 @@ namespace Yanzi
                 if (k.extra != Native.Mine && (m == 0x101 || m == 0x105) && Holds8(k.vk) && Clock.Ms - chord8 < 14) Volatile.Write(ref cleared8, Volatile.Read(ref chords8));
                 if (k.extra != Native.Mine && (m == 0x100 || m == 0x104))
                 {
-                    long now = Clock.Ms; bool strike = !Ours(Native.GetForegroundWindow()), holds = Holds8(k.vk); if ((k.flags & 0x10) != 0 && (holds || now - chord8 < 14)) { if (holds && now - chord8 >= 14) chord8 = now; int one = Interlocked.Increment(ref chords8); ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(16); if (Volatile.Read(ref cleared8) < one) Noted(strike); }); } else Noted(strike);
+                    long now = Clock.Ms; bool strike = !Ours(Native.GetForegroundWindow()), holds = Holds8(k.vk); if (strike && !holds && (k.flags & 0x10) == 0) inside[Native.GetAncestor(Native.GetForegroundWindow(), 2)] = true; if ((k.flags & 0x10) != 0 && (holds || now - chord8 < 14)) { if (holds && now - chord8 >= 14) chord8 = now; int one = Interlocked.Increment(ref chords8); ThreadPool.QueueUserWorkItem(delegate { Thread.Sleep(16); if (Volatile.Read(ref cleared8) < one) Noted(strike); }); } else Noted(strike);
                     if (k.vk == 9 && (Control.ModifierKeys & Keys.Alt) != 0 || k.vk == 0x5B || k.vk == 0x5C || k.vk == 0x73) Interlocked.Exchange(ref left, now); if (k.vk == 0x1B) { if (now - escape < 700) { var h = Halt; if (h != null) ThreadPool.QueueUserWorkItem(delegate { h(); }); escape = -100000; } else escape = now; }
                 }
             }
@@ -78,7 +82,7 @@ namespace Yanzi
                 {
                     // A nudge of the desk is not a hand on the mouse.
                     bool moved = w.ToInt32() != 0x200 || Math.Abs(m.pt.X - rest.X) + Math.Abs(m.pt.Y - rest.Y) > 24;
-                    if (moved) { rest = m.pt; int what = w.ToInt32(); Noted((what == 0x201 || what == 0x204 || what == 0x207 || what == 0x20A) && !Ours(Native.GetAncestor(Native.WindowFromPoint(m.pt), 2))); }
+                    if (moved) { rest = m.pt; int what = w.ToInt32(); IntPtr on = what == 0x201 || what == 0x204 || what == 0x207 || what == 0x20A ? Native.GetAncestor(Native.WindowFromPoint(m.pt), 2) : IntPtr.Zero; bool struck1 = on != IntPtr.Zero && !Ours(on); if (struck1) inside[on] = true; Noted(struck1); }
                 }
                 else rest = m.pt;
             }

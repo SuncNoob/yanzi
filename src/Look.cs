@@ -48,6 +48,18 @@ namespace Yanzi
             }
         }
 
+        static readonly Dictionary<string, string> pictures = new Dictionary<string, string>();
+        /// <summary>A public picture, fetched for a document it is to stand in: where it lies on this computer, or null. The copy is in the folder for things that nobody misses.</summary>
+        public static string Picture(string url, int ms)
+        {
+            string had; lock (pictures) if (pictures.TryGetValue(url, out had) && File.Exists(had)) return had; if (!Public(url)) return null; byte[] all = null; long t = Clock.Ms; try
+            {
+                all = Task.Run(async () => { using (var most = new CancellationTokenSource(ms)) using (var q = new HttpRequestMessage(HttpMethod.Get, url)) { Uri u = new Uri(url); q.Headers.TryAddWithoutValidation("Referer", u.GetLeftPart(UriPartial.Authority) + "/"); q.Headers.TryAddWithoutValidation("Accept", "image/png,image/jpeg,image/gif;q=0.9,image/*;q=0.5"); using (var r = await http.Value.SendAsync(q, HttpCompletionOption.ResponseHeadersRead, most.Token).ConfigureAwait(false)) { if (!r.IsSuccessStatusCode || !Public(r.RequestMessage.RequestUri.AbsoluteUri)) return null; using (var from = await r.Content.ReadAsStreamAsync().ConfigureAwait(false)) using (var to = new MemoryStream()) { var b = new byte[65536]; int n; while (to.Length < 20000000 && (n = await from.ReadAsync(b, 0, b.Length, most.Token).ConfigureAwait(false)) > 0) to.Write(b, 0, n); return to.ToArray(); } } } }).Result;
+            }
+            catch (AggregateException) { return null; } finally { Meter.Add('n', t, Clock.Ms); } if (all == null || all.Length < 100) return null; string end = all[0] == 0x89 && all[1] == 0x50 ? ".png" : all[0] == 0xFF && all[1] == 0xD8 ? ".jpg" : all[0] == 0x47 && all[1] == 0x49 ? ".gif" : all[0] == 0x42 && all[1] == 0x4D ? ".bmp" : all[0] == 0x52 && all[8] == 0x57 ? ".webp" : null; if (end == null) return null;
+            string dir = Path.Combine(Path.GetTempPath(), "yanzi-pictures"); Directory.CreateDirectory(dir); string at = Path.Combine(dir, Guid.NewGuid().ToString("N").Substring(0, 12) + end); File.WriteAllBytes(at, all); lock (pictures) pictures[url] = at; return at;
+        }
+
         /// <summary>A public text just as it is, or null.</summary>
         public static string Plain(string url, int ms) { try { using (var most = new CancellationTokenSource(ms)) return Task.Run(() => Get(url, most.Token)).Result.Value; } catch (AggregateException) { return null; } }
 

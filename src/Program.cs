@@ -27,6 +27,7 @@ namespace Yanzi
                     System.Threading.Thread.Sleep(600); long t = Clock.Ms; var f = eye.Now(); var j = Eye.Jpeg(f, 1280, 72, true); long took = Clock.Ms - t; File.WriteAllBytes(args[1], j);
                     Console.WriteLine("screen {0}x{1}, picture {2}x{3}, grab {4} ms, wait+encode {5} ms, {6} KB", eye.ScreenW, eye.ScreenH, eye.W, eye.H, eye.GrabMs, took, j.Length / 1024); return 0;
                 }
+                if (cmd == "show") return Pilot.Show(args, eye);       // yanzi show marks, lessons and games, without a model. For developing
                 if (cmd == "both" && args.Length > 2)      // yanzi both <table> <file with questions>: what the two ways of answering say, side by side. For developing
                 {
                     string kept7 = File.ReadAllText(args[1], Encoding.UTF8).Replace("\r\n", "\n").Trim('\n'); bool list7; int total7; var rows7 = Sheets.Parse(kept7, out list7); foreach (var q in File.ReadAllLines(args[2], Encoding.UTF8).Where(x => x.Trim().Length > 0))

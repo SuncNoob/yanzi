@@ -1,0 +1,164 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace Yanzi
+{
+    /// <summary>Showing something to the person instead of doing it for them: marks on the screen and in pictures, an explanation in steps, a game played together.</summary>
+    sealed partial class Pilot
+    {
+        // ---- how it is done: told to the model only when the wish is of that kind ----
+        static readonly Regex teaching10 = new Regex("讲[^，。]{0,8}(?<![问标主话专])题|(?:教|辅导)[我他她][^，。]{0,6}(?:题|算|数学|几何)|[这那][道个]题|[做解]题|数学|几何|方程|定理|三角形|抛物线|(?<!Excel|表格|代码)[^，。]{0,4}(?:二次|一次|三角|指数|对数)函数|(?:题|式子?|步)[^，。]{0,6}(?:不会|没看?懂|不懂|不明白)|为什么等于"), marking10 = new Regex("标注|标[一出记明]|圈[一出住起]|画[个一]?[圈框箭]|指给我|在哪[里儿]?[点按]|该点哪|点哪[里儿个]|教我(?:用|怎么|点|操作)|哪个按钮|高亮"), playing10 = new Regex("(?:陪|和|跟|同)[我他她你][^，。]{0,8}(?:玩|下(?![周午载个单面班次])|打(?![开电印算招包])[牌球游])|下[一两]?[盘局]|(?:玩|来)[一两]?[把盘局]|棋|2048|扫雷|数独|消消乐|小游戏|网页游戏|玩.{0,8}游戏|sudoku|minesweeper|tic.?tac.?toe|gomoku", RegexOptions.IgnoreCase), hands10 = new Regex("讲[^，。]{0,8}(?<![问标主话专])题|讲[^，。]{0,8}(?:定理|公式|方程|函数|几何)|(?:教|辅导)[我他她][^，。]{0,6}(?:题|算|数学|点|用)|[这那][道个]题|数学题|标注|圈[出住起]|画[个一]?[圈框箭]|指给我|该点哪|点哪[里儿个]|(?:陪|和|跟)[我他她你][^，。]{0,8}(?:玩|下(?![周午载个单面班次])|打(?![开电印算招包])[牌球游])|下[一两]?[盘局]|[玩来][一两]?[把盘局]|五子棋|井字棋|四子棋|黑白棋|2048|扫雷|数独|消消乐|小游戏|网页游戏");
+        /// <summary>What there is to know about teaching, marking and playing. Null for any other wish.</summary>
+        string Shows10(string goal)
+        {
+            string w = goal + "\n" + string.Join("\n", said8); var s = new System.Text.StringBuilder(); if (teaching10.IsMatch(w)) s.Append(@"【讲题】写 lesson，不要把解答堆在 答： 里。先自己从头算一遍，再分 3 到 7 步写，每步一件事，不超过 80 个字，用他听得懂的话说清这一步为什么这样做：
+lesson 求顶点
+# 先看式子
+抛物线是 $y = x^2 - 4x + 3$，要找最低的那一点。
+图 函数 x^2-4x+3 从 -1 到 5
+# 配成平方
+$x^2 - 4x + 3 = (x-2)^2 - 1$
+验 x=5: x^2-4x+3=(x-2)^2-1
+图 点 V 2,-1；竖线 x=2
+# 你来试试
+问 $y = x^2 + 6x + 5$ 的顶点横坐标是多少？
+提示 先看 $-\frac{b}{2a}$
+答案 -3
+end
+- 式子都写在 $ 里，用 LaTeX。每个算出来的结果写一行 验 字母=值: 要成立的式子，程序真的去算，错了会退给你，他看不到。
+- 图 一行里用分号隔开：函数 式子 从 a 到 b；点 A 1,0；线 A B；虚线 A B；向量 A B；三角形 A B C；多边形 A B C D；圆 O 3；角 A B C 60°；直角 A B C；标 A B 5 cm；涂 A B C；竖线 x=2；横线 y=1；坐标系。前面步骤画过的后面还在，新画的自动变红。几何题一定画图，点的坐标要和题目的长度、角度对得上。
+- 要指着屏幕上的原题讲，在那一步写 圈 「题里的字」 或 线 「题里的字」 几个字。
+- 他要的是讲懂，不是代写：最后一步出一道同类的小题问他（问、提示、答案 各一行）。他只要答案时才直接 答：。
+- 他中途问为什么，程序会把他的话交给你：只针对那一处再写一个短的 lesson，一到两步，讲完自动接回原来的下一步。
+"); if (marking10.IsMatch(w)) s.Append(@"【标注画面】写 mark，一行画一处，连着写就一起出现，最多 6 处，每处的话不超过 12 个字。要他照着做的，按先后编号：mark 1 圈 「文件」 先点它。要点开才看得见的，先标眼前这一步，写 等他，看到新画面再标下一步，不替他点。画完就写 答：，一两句说清看哪里；红圈会一直留到画面变了为止。画面上的红笔是你自己画的。
+"); if (playing10.IsMatch(w)) s.Append(@"【一起玩】先 open 他说的游戏（没说就挑一个不用登录、开了就能玩的网页；他已经开着的就用那一个），看到棋盘再写：
+game 五子棋
+盘 [312,140,690,905] 15x15 交叉点
+他 黑，我 白
+方式 对下
+end
+- 会的有 井字棋、五子棋、四子棋、黑白棋、2048、扫雷、数独、消消乐、n 子连线。位置是整个屏幕的 0 到 1000，只框格子，不带边上的字和按钮；大小写 行x列；子下在线的交叉处写 交叉点，在格子里写 格子。
+- 方式：对下（他一边，你一边）、一起（两人一边，轮流走，对付网页）、提示（他走，你只在屏幕上圈出该走哪，说为什么）、代打（他明说让你自己玩）。他说陪他下、跟他下，又没有电脑对手，就是 对下；有电脑对手就是 一起。先手是你就加一行 先手 我；他说让着点就加 让着。
+- 扫雷加一行 雷 10。数独要点网页自己的数字键才能填的，加一行 键 [左,上,右,下] 1x9。
+- 程序自己看棋盘、等他走完、几十毫秒就接上，不用你一步步看；要你时会告诉你为什么。他随时能自己动手，也随时能说话。
+- 跑酷、跳一跳这种看见障碍就按键的，写 盯 [左,上,右,下] -> space，框住小人前面那一段路。别的游戏：你走一步写 click 「名字」、click 463,812（没有名字的地方，0 到 1000）或 key，再写 等他。
+- 和陌生人对战、有奖金或排名的网络比赛不替他打，只能陪练。人机验证不做，请他自己来。
+"); return s.Length == 0 ? null : s.ToString();
+        }
+
+        // ---- marks ----
+        static readonly Regex marks9 = new Regex(@"^(?:mark|标注|圈出)\s+(?<w>.+)$", RegexOptions.IgnoreCase), onto9 = new Regex(@"^[「""]?(?<f>[A-Za-z]:\\[^「」""\[\]|<>*?]+?\.(?:png|jpe?g|bmp|gif|tiff?))[」""]?\s+(?<w>.+?)(?:\s*(?:->|→|=>)\s*[「""]?(?<to>[A-Za-z]:\\[^「」""|<>*?]+?\.(?:png|jpe?g|bmp))[」""]?)?$", RegexOptions.IgnoreCase),
+            sign9a = new Regex(@"^(?:(?<n>\d{1,2})\s*[.、)）]?\s+)?(?<k>圈|方?框|下?划?线|箭头|点)\s*(?:「(?<t>[^「」]+)」|\[\s*(?<b>\d{1,4}(?:\s*[,，]\s*\d{1,4}){1,3})\s*\])\s*[：:，,]?\s*(?<w>.*)$");
+        List<Sign> chalked9 = new List<Sign>(); readonly Dictionary<string, List<Sign>> onto = new Dictionary<string, List<Sign>>(StringComparer.OrdinalIgnoreCase); long chalkedIn9 = -1;
+
+        /// <summary>One line of marks. Says what came of it, or throws a Miss.</summary>
+        string Mark9(string w, int turn)
+        {
+            if (Regex.IsMatch(w.Trim(), "^(?:清|擦|clear|off)", RegexOptions.IgnoreCase)) { chalked9.Clear(); Chalk.Clear(); return "都擦掉了"; } var file = onto9.Match(w); if (file.Success) return MarkFile9(file.Groups["f"].Value, file.Groups["w"].Value.Trim(), file.Groups["to"].Success ? file.Groups["to"].Value : null);
+            var s = Sign9(w, Front9()); if (chalkedIn9 != turn) { chalked9 = new List<Sign>(); chalkedIn9 = turn; } chalked9.Add(s); Chalk.Show(chalked9, new[] { Slip.Stands }); return "画好了，就在他屏幕上" + (s.Text.Length > 0 ? "，旁边写着「" + s.Text + "」" : "");
+        }
+        Rectangle Front9() { eye.Now(); return reader.Stage(); }
+
+        /// <summary>What is to be drawn, and around what. The thing is looked for by its name first, then in the picture by its letters, and last by its looks.</summary>
+        Sign Sign9(string line, Rectangle area)
+        {
+            var m = sign9a.Match(line.Trim()); if (!m.Success) throw new Miss("这一行看不懂。写成 mark 圈 「画面上的字」 要说的话；圈 可以换成 框、线、箭头；没有字的地方写 [左,上,右,下]，都是 0 到 1000"); string k = m.Groups["k"].Value; var s = new Sign { Kind = k.EndsWith("框", StringComparison.Ordinal) ? "框" : k.EndsWith("线", StringComparison.Ordinal) ? "线" : k, Text = m.Groups["w"].Value.Trim().Trim('「', '」'), Asked = m.Groups["t"].Value.Trim() }; if (m.Groups["n"].Success) s.Number = int.Parse(m.Groups["n"].Value); if (s.Text.Length > 60) throw new Miss("标在画面上的话有 " + s.Text.Length + " 个字，太长，会把画面盖住。不超过 30 个字，多的写在 答： 里");
+            if (m.Groups["b"].Success) { s.Box = Within9(m.Groups["b"].Value, new Rectangle(0, 0, eye.ScreenW, eye.ScreenH)); return s; } s.Box = Find9(s.Asked, area); if (s.Box.IsEmpty) throw new Miss("前台画面上没有找到「" + s.Asked + "」，没有画。照抄画面上真有的字，或者写位置 [左,上,右,下]；不在眼前就先 scroll 或 open 到它"); return s;
+        }
+        static Rectangle Within9(string four, Rectangle of) { var n = Regex.Matches(four, @"\d+").Cast<Match>().Select(x => Math.Min(1000, int.Parse(x.Value))).ToArray(); if (n.Length < 4) return new Rectangle(of.X + n[0] * of.Width / 1000 - 14, of.Y + n[n.Length - 1] * of.Height / 1000 - 14, 28, 28); return Rectangle.FromLTRB(of.X + Math.Min(n[0], n[2]) * of.Width / 1000, of.Y + Math.Min(n[1], n[3]) * of.Height / 1000, of.X + Math.Max(n[0], n[2]) * of.Width / 1000, of.Y + Math.Max(n[1], n[3]) * of.Height / 1000); }
+
+        /// <summary>Where something stands in the window in front. Empty when it is not to be seen there.</summary>
+        internal Rectangle Find9(string what, Rectangle area)
+        {
+            long from = Clock.Ms; Func<string, string> bare = x => Regex.Replace((x ?? "").Normalize(System.Text.NormalizationForm.FormKC), @"\s+", "").ToLowerInvariant(); string want = bare(what), way = "名字"; if (want.Length == 0) return Rectangle.Empty; Look9(area); var scene = scene10; double all = (double)area.Width * area.Height; Func<Item, bool> fits = i => i.Window == scene.Front.Handle && i.Box.Width > 1 && i.Box.Height > 1 && area.IntersectsWith(i.Box) && i.Box.Width * (double)i.Box.Height < all * 0.3;
+            // A page says of things that nobody sees that they are there. Where the words can be read in the picture, the picture decides.
+            var named = scene.Items.Where(i => fits(i) && bare(i.Name) == want).OrderBy(i => i.Box.Width * i.Box.Height).ToList(); var read = Glance.Every(rows10, what); Func<Rectangle, Rectangle, bool> near = (a, b) => { a.Inflate(6, 6); return a.IntersectsWith(b) && Rectangle.Intersect(a, b).Width * 2 >= b.Width; }; Rectangle r = Rectangle.Empty; Func<Rectangle, double> shows = box => { box.Inflate(3, 3); string there = bare(string.Concat(rows10.SelectMany(x => x.Bits).Where(x => box.Contains(x.Value.X + x.Value.Width / 2, x.Value.Y + x.Value.Height / 2)).Select(x => x.Key))); int same = want.Distinct().Count(c => there.IndexOf(c) >= 0); return there.Length == 0 ? 0 : same == 0 ? -1 : same / (double)want.Distinct().Count(); };
+            if (read.Count > 0) { way = "认字"; var boxes = scene.Items.Where(i => i.Window == scene.Front.Handle && i.Kind == "输入框").ToList(); int bar = boxes.Where(i => Regex.IsMatch(i.Name, "地址|Address")).Select(i => i.Box.Bottom + 3).DefaultIfEmpty(0).Max(); r = Glance.Where(rows10, what, x => x.Y >= bar && !boxes.Any(i => i.Box.Height < 80 && i.Box.Contains(x.X + x.Width / 2, x.Y + x.Height / 2)));       // what somebody has typed, or the address, is not the thing itself
+                var it = named.FirstOrDefault(i => near(i.Box, r)); if (it != null) r = it.Box; } else if (named.Count > 0) { var best = named.OrderByDescending(i => shows(i.Box)).First(); if (shows(best.Box) >= 0) r = best.Box; }       // other words stand where it says it is: then it is hidden behind them
+            if (r.IsEmpty && want.Length >= 2) { way = "名字里有"; var one = scene.Items.Where(i => fits(i) && bare(i.Name).Contains(want) && bare(i.Name).Length < want.Length * 6 + 12).OrderBy(i => bare(i.Name).Length).ThenBy(i => i.Box.Width * i.Box.Height).FirstOrDefault(); if (one != null) r = one.Box; }
+            if (r.IsEmpty && brain != null) { way = "看图"; var p = Spot(what); if (p != null) { var at = p.Value; var hit = scene.Items.Where(i => i.Window == scene.Front.Handle && i.Box.Contains(at) && i.Box.Width * (double)i.Box.Height < all * 0.04).OrderBy(i => i.Box.Width * i.Box.Height).FirstOrDefault(); r = hit != null ? hit.Box : new Rectangle(at.X - 26, at.Y - 18, 52, 36); } } r.Intersect(area); log.Add("where", what + " → " + (r.IsEmpty ? "没有" : r.X + "," + r.Y + " " + r.Width + "x" + r.Height), "by", way, "ms", Clock.Ms - from); return r;
+        }
+        /// <summary>Light on dark becomes dark on light: light letters on a coloured ground are read badly otherwise.</summary>
+        static void Contrary(Bitmap b)
+        {
+            var d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppRgb); try { var px = new int[b.Width * b.Height]; System.Runtime.InteropServices.Marshal.Copy(d.Scan0, px, 0, px.Length); for (int i = 0; i < px.Length; i++) { int p = px[i], least = 255 - Math.Min(p >> 16 & 255, Math.Min(p >> 8 & 255, p & 255)); px[i] = least << 16 | least << 8 | least; } System.Runtime.InteropServices.Marshal.Copy(px, 0, d.Scan0, px.Length); } finally { b.UnlockBits(d); }
+        }
+        Scene scene10; List<Glance.Row> rows10; long at10 = -100000; string of10 = "";
+        /// <summary>What the window in front says of itself, and what can be read in its picture, larger than life so that small print can be read as well. Several marks in a row need it only once.</summary>
+        void Look9(Rectangle area)
+        {
+            string of = Native.GetForegroundWindow() + " " + area + " " + Windows.Describe(Native.GetForegroundWindow()).Title; if (scene10 != null && of == of10 && Clock.Ms - at10 < 2500 && Person.Struck < at10) return; var reading = System.Threading.Tasks.Task.Run(() => reader.Read(1200, true)); rows10 = new List<Glance.Row>(); area.Intersect(new Rectangle(0, 0, eye.ScreenW, eye.ScreenH)); if (area.Width >= 8 && area.Height >= 8)
+            {
+                double f = Math.Min(2, 2500.0 / Math.Max(area.Width, area.Height)); byte[] file, dark; using (var b = new Bitmap(area.Width, area.Height)) using (var big = new Bitmap((int)(area.Width * f), (int)(area.Height * f)))
+                {
+                    using (var g = Graphics.FromImage(b)) { g.CopyFromScreen(area.Location, Point.Empty, area.Size); foreach (var own in new[] { eye.Hide, Slip.Stands }) if (!own.IsEmpty) g.FillRectangle(Brushes.White, own.X - area.X, own.Y - area.Y, own.Width, own.Height); } using (var g = Graphics.FromImage(big)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(b, new Rectangle(0, 0, big.Width, big.Height)); } file = Eye.Encode(big, 94); Contrary(big); dark = Eye.Encode(big, 94);
+                }
+                var other = System.Threading.Tasks.Task.Run(() => Glance.Rows(dark)); foreach (var r in (Glance.Rows(file) ?? new List<Glance.Row>()).Concat(other.Result ?? new List<Glance.Row>())) { var one = new Glance.Row { Text = r.Text }; foreach (var x in r.Bits) one.Bits.Add(new KeyValuePair<string, Rectangle>(x.Key, new Rectangle(area.X + (int)(x.Value.X / f), area.Y + (int)(x.Value.Y / f), Math.Max(4, (int)Math.Ceiling(x.Value.Width / f)), Math.Max(4, (int)Math.Ceiling(x.Value.Height / f))))); rows10.Add(one); }
+            }
+            scene10 = reading.Result; of10 = of; at10 = Clock.Ms;
+        }
+
+        /// <summary>The same into a picture file. The file he gave stays as it is; several lines for one new file are drawn together.</summary>
+        string MarkFile9(string from, string w, string to)
+        {
+            if (!File.Exists(from)) throw new Miss("没有 " + from); if (to == null) to = Path.Combine(Path.GetDirectoryName(from), Path.GetFileNameWithoutExtension(from) + "_标注.png"); if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) throw new Miss("不能盖掉原图，-> 后面换一个新名字"); string own; lock (onto) own = onto.Keys.FirstOrDefault(k => k.EndsWith("|" + from, StringComparison.OrdinalIgnoreCase) && k.StartsWith(to + "|", StringComparison.OrdinalIgnoreCase)); string key = own ?? to + "|" + from; if (own == null && File.Exists(to) && !Undo.New(to)) throw new Miss("已经有 " + to + " 了，换一个名字");
+            byte[] raw = File.ReadAllBytes(from); using (var b = new Bitmap(new MemoryStream(raw)))
+            {
+                var m = sign9a.Match(w); if (!m.Success) throw new Miss("这一行看不懂。写成 mark C:\\图\\a.png 圈 「图里的字」 要说的话 -> C:\\图\\a_标注.png；没有字的地方写 [左,上,右,下]，都是 0 到 1000"); var s = new Sign { Kind = m.Groups["k"].Value.EndsWith("框", StringComparison.Ordinal) ? "框" : m.Groups["k"].Value.EndsWith("线", StringComparison.Ordinal) ? "线" : m.Groups["k"].Value, Text = m.Groups["w"].Value.Trim().Trim('「', '」'), Asked = m.Groups["t"].Value }; if (m.Groups["n"].Success) s.Number = int.Parse(m.Groups["n"].Value); var whole = new Rectangle(0, 0, b.Width, b.Height);
+                if (m.Groups["b"].Success) s.Box = Within9(m.Groups["b"].Value, whole); else { double f = Math.Min(2, 2500.0 / Math.Max(b.Width, b.Height)); using (var big = new Bitmap((int)(b.Width * f), (int)(b.Height * f))) { using (var g = Graphics.FromImage(big)) { g.Clear(Color.White); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(b, new Rectangle(0, 0, big.Width, big.Height)); } var file = Eye.Encode(big, 94); var r = Glance.Where(Glance.Rows(file), s.Asked); if (!r.IsEmpty) s.Box = new Rectangle((int)(r.X / f), (int)(r.Y / f), (int)Math.Ceiling(r.Width / f), (int)Math.Ceiling(r.Height / f)); else if (brain != null) { var p = brain.Find(s.Asked, file, stop.Token); if (p != null) s.Box = new Rectangle(p.Value.X * b.Width / 1000 - b.Width / 40, p.Value.Y * b.Height / 1000 - b.Width / 40, b.Width / 20, b.Width / 20); } } if (s.Box.IsEmpty) throw new Miss("图里没有找到「" + s.Asked + "」。照抄图里真有的字，或者写位置 [左,上,右,下]，都是 0 到 1000"); }
+                List<Sign> l; lock (onto) { if (!onto.TryGetValue(key, out l)) onto[key] = l = new List<Sign>(); l.Add(s); } string sort = Path.GetExtension(to).ToLowerInvariant(); Directory.CreateDirectory(Path.GetDirectoryName(to)); File.WriteAllBytes(to, Chalk.Onto(b, l, sort)); Undo.Made(to); return "画进 " + to + " 了，原图没有动";
+            }
+        }
+
+        // ---- an explanation in steps ----
+        static readonly Regex lessons9 = new Regex(@"^(?:lesson|讲题|讲解)\s*[：:]?\s*(?<w>.*)$", RegexOptions.IgnoreCase), on9 = new Regex(@"^(?:下一步|继续|接着讲?|往下讲?|懂了|明白了?|嗯+|好的?|ok|知道了|会了|next)[。.!！~]*$", RegexOptions.IgnoreCase), back9 = new Regex("^(?:上一步|退回去?|回去|前一步|再看一遍上一步)[。.!！~]*$"), wonders9 = new Regex(@"为什么|为啥|怎么|什么意思|哪来|不懂|没懂|不会|不明白|没明白|看不懂|讲讲|解释|[?？]$|吗$|呢$"); List<Lesson.Page> rest9; int unsaid9;
+
+        /// <summary>Shows it page by page. Null when he has been through it, else what he said, for the model.</summary>
+        string Teach9(string name, List<string> lines)
+        {
+            var l = Lesson.Of(name, lines); if (l.Sums && l.Held == 0 && unsaid9++ < 1) throw new Miss("讲稿里有算式，却一处都没有验过。每个结果加一行 验 x=3: 2x+1=7（冒号前写字母的值，后面写要成立的式子），程序替你算，对了才给他看。整篇重写一遍"); int first = 0; if (rest9 != null) { l.Pages.AddRange(rest9); rest9 = null; }
+            log.Add("lesson", l.Name, "pages", l.Pages.Count, "held", l.Held); int k = first, wrong = 0; string lead = null; while (true)
+            {
+                var p = l.Pages[k]; bool last = k == l.Pages.Count - 1, asks = p.Ask != null; if (p.Signs.Count > 0) { var signs = new List<Sign>(); foreach (var s in p.Signs) try { signs.Add(Sign9(s, Front9())); } catch (Miss x) { log.Add("miss", x.Message); } if (signs.Count > 0) Chalk.Show(signs, new[] { Slip.Stands }); else Chalk.Clear(); } else Chalk.Clear();
+                var choices = asks ? (p.Hint.Length > 0 && wrong == 0 && (lead == null || !lead.StartsWith("提示", StringComparison.Ordinal)) ? new[] { "给点提示", "看答案" } : new[] { "看答案" }) : (last ? new[] { "懂了", "没懂", "出一道类似的" } : new[] { "下一步", "没懂" }).Concat(k > 0 && !last ? new[] { "上一步" } : new string[0]).ToArray();
+                string text = p.Title + (l.Pages.Count > 1 ? "　" + (k + 1) + "/" + l.Pages.Count : "") + (lead == null ? "" : "\n" + lead) + "\n" + string.Join("\n", p.Words) + (asks ? "\n" + p.Ask : ""); var page = p; bool goes = false; Func<string, bool> on = said => { said = Meant9(said, choices); if (asks) return goes = !(last && (said == "看答案" ? false : Sum.Right(said, page.Answer) == 1)) && (said == "给点提示" || said == "看答案" || Sum.Right(said, page.Answer) >= 0 || on9.IsMatch(said) || back9.IsMatch(said)); return goes = !last && on9.IsMatch(said) || back9.IsMatch(said) && l.Pages.Count > 1; };
+                string got = Ask9(new Query { Text = text, Choices = choices, Soft = asks, Hint = asks ? "写你的答案" : "哪里没懂，直接问", Draw = p.Pictured ? (Func<int, float, Bitmap>)((w, z) => page.Figure.Draw(w, z, page.At)) : null, Keep = on }); if (got == null) { Chalk.Clear(); if (turned8 || stop.IsCancellationRequested) return "讲到第 " + (k + 1) + " 步停下了"; rest9 = l.Pages.Skip(k).ToList(); return "讲到" + l.Told(k) + "，他没有回答"; }
+                got = got.Trim(); string was = lead; lead = null; if (back9.IsMatch(got)) { k = Math.Max(0, k - 1); wrong = 0; continue; } if (asks)
+                {
+                    if (got == "给点提示") { lead = "提示：" + p.Hint; continue; } int ok = got == "看答案" || on9.IsMatch(got) ? 0 : Sum.Right(got, p.Answer); if (got == "看答案" || on9.IsMatch(got)) { lead = "答案是 " + p.Answer; wrong = 0; if (last) { p = new Lesson.Page { Title = "答案", Figure = p.Figure, At = p.At, Words = new List<string> { p.Answer } }; l.Pages.Add(p); lead = null; } k++; continue; }
+                    if (ok == 1) { wrong = 0; if (last) { Chalk.Clear(); return null; } lead = "对了，就是 " + p.Answer; k++; continue; } if (ok == 0 && !wonders9.IsMatch(got)) { if (++wrong < 2) { lead = "「" + got + "」不对，再想想" + (p.Hint.Length > 0 ? "。提示：" + p.Hint : ""); continue; } wrong = 0; lead = "还是不对，答案是 " + p.Answer; if (last) { l.Pages.Add(new Lesson.Page { Title = "看看答案", Figure = p.Figure, At = p.At, Words = new List<string>() }); } k++; continue; }
+                    rest9 = l.Pages.Skip(k + 1).ToList(); Chalk.Clear(); return "讲到" + l.Told(k) + "，他答：「" + got + "」。是答案就判断对不对，是问题就讲明白。只写讲这一处的 lesson，1 到 3 步，后面的 " + rest9.Count + " 步程序会接着讲，不要重写";
+                }
+                if (on9.IsMatch(got)) { if (last) { Chalk.Clear(); return null; } k++; continue; } Chalk.Clear(); if (got == "出一道类似的") return "这道讲完了，他要一道类似的自己做。写一篇新的 lesson：第一步就用 问 把新题给他（配 答案 和 提示），后面几步讲这道新题怎么做";
+                rest9 = l.Pages.Skip(k + 1).ToList(); return "讲到" + l.Told(k) + "，他说：「" + got + "」。换一个更浅的讲法，从他卡住的地方讲起，能举具体的数就举。只写讲这一处的 lesson，1 到 3 步" + (rest9.Count > 0 ? "，后面的 " + rest9.Count + " 步程序会接着讲，不要重写" : "");
+            }
+        }
+
+        // ---- games ----
+        static readonly Regex games9 = new Regex(@"^(?:game|下棋|玩)\s*[：:]?\s+(?<w>\S.*)$", RegexOptions.IgnoreCase), watch9 = new Regex(@"^盯\s*\[\s*(?<b>\d{1,4}(?:\s*[,，]\s*\d{1,4}){3})\s*\]\s*(?:(?<l>\d{2,4})\s*(?:毫秒|ms)?)?\s*(?:->|→|=>|按)\s*(?<k>[A-Za-z]+)\s*$");
+        /// <summary>Plays until the game is over, or until the model or the person is wanted.</summary>
+        string Game9(string name, List<string> lines, out string over)
+        {
+            var g = Game.Of(name, lines, new Rectangle(0, 0, eye.ScreenW, eye.ScreenH)); g.Off = () => stop.IsCancellationRequested || turned8; g.Say = w => Say(w); g.Note = (a, b) => log.Add(a, b); g.Reads = Numbers9; long from = Clock.Ms; screen9 = true; try { return g.Play(out over); } finally { Meter.Add('p', from, Clock.Ms); waited += Clock.Ms - from; }
+        }
+        /// <summary>Numbers whose shape the program does not know are read once by a model.</summary>
+        int[] Numbers9(Rectangle box, int rows, int cols)
+        {
+            if (brain == null) return null; byte[] file; using (var b = new Bitmap(box.Width, box.Height)) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(box.Location, Point.Empty, box.Size); file = Eye.Encode(b, 92); } var r = brain.Quick("你照着图抄数字，一个都不能错。", "图是一个 " + rows + " 行 " + cols + " 列的数字棋盘。一行一行抄下每格里的数，空格写 0，数之间用逗号。只写这 " + rows + " 行，不要写别的。", null, file, 300, null, stop.Token); if (r == null || r.Error != null) return null; var n = Regex.Matches(r.Text ?? "", @"\d+").Cast<Match>().Select(x => x.Value.Length > 7 ? -1 : int.Parse(x.Value)).ToArray(); log.Add("numbers", r.Text ?? ""); return n.Length == rows * cols ? n : null;
+        }
+        string Reflex9(Match m, out int hits) { var box = Within9(m.Groups["b"].Value, new Rectangle(0, 0, eye.ScreenW, eye.ScreenH)); int lead = m.Groups["l"].Success ? int.Parse(m.Groups["l"].Value) : 230; long from = Clock.Ms; string end = Game.Reflex(box, m.Groups["k"].Value.ToLowerInvariant(), lead, () => stop.IsCancellationRequested || turned8, out hits); waited += Clock.Ms - from; return end == "停了" ? null : end; }
+
+        /// <summary>Waits until he has done something with his hands, and until the picture has come to rest after it.</summary>
+        string Him9()
+        {
+            long from = Clock.Ms, had = Math.Min(struck10, Person.Struck);       /* since our own last step: somebody quick has moved before we have said that it is their turn */ var before = eye.Now(); while (Person.Struck <= had || Person.Quiet < 300) { if (stop.IsCancellationRequested || turned8) return null; if (Clock.Ms - from > 240000 && Person.Quiet > 200000) { waited += Clock.Ms - from; return ""; } Thread.Sleep(40); } eye.Settle(before, 900, 420, 5000); Meter.Add('p', from, Clock.Ms); waited += Clock.Ms - from; return "他动过了，画面也停下来了";
+        }
+    }
+}

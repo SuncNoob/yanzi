@@ -186,7 +186,7 @@ done 已保存并关闭";
         /// <summary>One wish from beginning to end. Whatever goes wrong inside this program itself, the person hears that it was not done: nothing just vanishes.</summary>
         public Ending Run(string goal)
         {
-            long from = Clock.Ms; Meter.Begin(Pressed); Pulse.Begin(); Pulse.Fine(true); if (!Onward) Undo.Begin(); try { var e = Run8(goal); if (asleep8) return e; Metered(); string came = e.Ok && !e.Thought ? Came9(goal, e.Text) : null; if (came != null) e.Text = (e.Text ?? "").TrimEnd() + came; string spared = Spare9(goal); if (spared != null) { e.Files = Undo.Files(); if (e.Text == null || !e.Text.Contains(spared)) e.Text = (e.Text ?? "").TrimEnd() + "\n- " + spared; } return e; }
+            long from = Clock.Ms; Meter.Begin(Pressed); Pulse.Begin(); Pulse.Fine(true); if (!Onward) Undo.Begin(); if (!Onward) Chalk.Clear(); Person.Out(); Stand10(); try { var e = Run8(goal); if (asleep8) return e; if (e.Ok) Tidy10(goal, e); Metered(); string came = e.Ok && !e.Thought ? Came9(goal, e.Text) : null; if (came != null) e.Text = (e.Text ?? "").TrimEnd() + came; string spared = Spare9(goal); if (spared != null) { e.Files = Undo.Files(); if (e.Text == null || !e.Text.Contains(spared)) e.Text = (e.Text ?? "").TrimEnd() + "\n- " + spared; } return e; }
             catch (Exception e)
             {
                 foreach (var tidy in new Action[] { () => stop.Cancel(), () => Hand.Release(), () => brain.Rest(), () => body.Leave() }) try { tidy(); } catch (Exception) { }
@@ -312,7 +312,7 @@ done 已保存并关闭";
         const int Longest = 60;     // seconds without any sign of life during one step. A large file that is being copied may take as long as it needs
 
         /// <summary>Carries out one step, and gives up on it when another program never answers. The thread that waits ends as soon as it is back, so nothing of that step can happen later.</summary>
-        Outcome Step(Act a) { if (freed8 > 0) { log.Add("again", "", "ms", Clock.Ms - freed8); freed8 = 0; } bool mine = Meter.Step(a.Verb); long t = Clock.Ms; Outcome o = null; try { o = Step7(a); return o; } finally { spent7 = Clock.Ms - t; gone7 = Meter.Of((int)spent7); if (mine) Meter.Done(o != null && o.Ok && !o.Skip); } }
+        Outcome Step(Act a) { if (freed8 > 0) { log.Add("again", "", "ms", Clock.Ms - freed8); freed8 = 0; } New10(false); if (Chalk.Any && a.Verb != "read" && a.Verb != "get" && a.Verb != "wait") Chalk.Clear(); bool mine = Meter.Step(a.Verb); long t = Clock.Ms; Outcome o = null; try { o = Step7(a); return o; } finally { New10(a.Verb == "open"); spent7 = Clock.Ms - t; gone7 = Meter.Of((int)spent7); if (mine) Meter.Done(o != null && o.Ok && !o.Skip); } }
         long spent7; string gone7 = "";       // of the last step: how long it took, and what that went into
         Outcome Step7(Act a)
         {

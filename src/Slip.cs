@@ -18,8 +18,8 @@ namespace Yanzi
     /// </summary>
     sealed class Slip : Layer
     {
-        public enum Part { Head, Point, Plain, Quote, Mark, Files, Choices, Next, Foot, Line }
-        sealed class Piece { public Part Kind; public string Text = ""; public string[] Several = new string[0]; }
+        public enum Part { Head, Point, Plain, Quote, Mark, Files, Choices, Next, Foot, Line, Picture }
+        sealed class Piece { public Part Kind; public string Text = ""; public string[] Several = new string[0]; public Bitmap Image; }
         sealed class Spot { public Rectangle At; public string Text = ""; public Part Kind; public int Number; public string File; }
 
         static readonly Color grey = Color.FromArgb(118, 118, 128), faint = Color.FromArgb(245, 245, 247), hair = Color.FromArgb(224, 224, 229), blue = Color.FromArgb(29, 79, 227);
@@ -44,6 +44,12 @@ namespace Yanzi
         }
 
         public void Add(Part kind, string text, params string[] several) { pieces.Add(new Piece { Kind = kind, Text = text ?? "", Several = several }); if (kind == Part.Choices) Asking = true; }
+        /// <summary>A drawing, as wide as the words. draw: makes it for a width and a scale.</summary>
+        public void Show(Func<int, float, Bitmap> draw) { var b = draw(width - 2 * Px(Pad), k); if (b != null) pieces.Add(new Piece { Kind = Part.Picture, Image = b }); }
+        /// <summary>The whole of it as a picture, for checking.</summary>
+        internal Bitmap Face { get { return face; } }
+        /// <summary>Where the card stands just now: nothing is written on the screen there.</summary>
+        public static Rectangle Stands;
         /// <summary>It is a question: the bird puts its head to one side.</summary>
         public void Wonder() { tilt = true; }
         public void Drop(Part kind) { pieces.RemoveAll(p => p.Kind == kind); }
@@ -67,7 +73,7 @@ namespace Yanzi
 
         void Step() { int goal = Math.Min(full, Most()), d = goal - shown; if (Math.Abs(d) < 3) { shown = goal; pace.Stop(); } else shown += (int)(d * 0.34) + Math.Sign(d); Paint9(); }
         int Most() { var s = Screen.FromRectangle(ground).WorkingArea; return Math.Min(Px(620), s.Height - Px(Hill + 24)); }
-        public void Away() { pace.Stop(); over = null; held = null; if (Visible) Hide(); shown = 0; pieces.Clear(); spots.Clear(); LineAt = Rectangle.Empty; }
+        public void Away() { pace.Stop(); over = null; held = null; if (Visible) Hide(); shown = 0; Stands = Rectangle.Empty; pieces.Clear(); spots.Clear(); LineAt = Rectangle.Empty; }
         /// <summary>All at once, for a picture.</summary>
         public void Now() { pace.Stop(); shown = Math.Min(full, Most()); Paint9(); }
 
@@ -91,7 +97,7 @@ namespace Yanzi
             return o;
         }
 
-        int Write(Graphics g, bool real, string text, Font f, Color c, int x, int y, int room, double high) { int step = Px(high); foreach (var l in Break(g, text, f, room)) { if (real) using (var ink = new SolidBrush(c)) g.DrawString(l, f, ink, x, y + (step - f.GetHeight(g)) / 2, tight); y += step; } return y; }
+        int Write(Graphics g, bool real, string text, Font f, Color c, int x, int y, int room, double high) { if (Tex.In(text)) return y + (int)Math.Ceiling(Flow.Lay(g, real, text, f, c, x, y, room, Px(high)).Height); int step = Px(high); foreach (var l in Break(g, text, f, room)) { if (real) using (var ink = new SolidBrush(c)) g.DrawString(l, f, ink, x, y + (step - f.GetHeight(g)) / 2, tight); y += step; } return y; }
 
         static void Pill(Graphics g, Rectangle r, float round, Color? fill, Color? line, float thick) { using (var p = Round(r.X + thick / 2, r.Y + thick / 2, r.Width - thick, r.Height - thick, Math.Min(round, (r.Height - thick) / 2))) { if (fill != null) using (var b = new SolidBrush(fill.Value)) g.FillPath(b, p); if (line != null) using (var pen = new Pen(line.Value, thick)) g.DrawPath(pen, p); } }
 
@@ -106,6 +112,7 @@ namespace Yanzi
                         case Part.Head: { int from = x; if (trouble) { if (real) using (var b = new SolidBrush(Red)) g.FillEllipse(b, x, y + Px(9.5), Px(8), Px(8)); from += Px(16); } y = Write(g, real, p.Text, head, Ink, from, y, room - (from - x), 27); break; }
                         case Part.Point: { y += Px(last == Part.Head ? 8 : 5); string n = p.Several.Length > 0 ? p.Several[0] : ""; int off = Px(n.Length > 0 ? 22 : 16); if (real) using (var b = new SolidBrush(blue)) if (n.Length > 0) g.DrawString(n, body, b, x, y + (Px(23) - body.GetHeight(g)) / 2, tight); else g.FillEllipse(b, x + Px(1), y + Px(9.5), Px(5), Px(5)); y = Write(g, real, p.Text, body, Ink, x + off, y, room - off, 23); break; }
                         case Part.Plain: { y += Px(last == Part.Head ? 8 : 4); y = Write(g, real, p.Text, body, Ink, x, y, room, 23); break; }
+                        case Part.Picture: { y += Px(12); if (real) g.DrawImage(p.Image, new Rectangle(x + (room - p.Image.Width) / 2, y, p.Image.Width, p.Image.Height)); y += p.Image.Height; break; }
                         case Part.Mark:       // what they have marked, on one line, with a thin bar before it
                             {
                                 string t = p.Text; int most = room - Px(14); if (t.Length > 120) t = t.Substring(0, 120) + "…"; if (Long(g, t, small) > most) { t = t.TrimEnd('…'); while (t.Length > 4 && Long(g, t + "…", small) > most) t = t.Substring(0, t.Length - 1); t += "…"; } int h = Px(22); if (real) { using (var b = new SolidBrush(blue)) g.FillRectangle(b, x, y + Px(3.5), Px(2), h - Px(7)); using (var ink = new SolidBrush(grey)) g.DrawString(t, small, ink, x + Px(12), y + (h - small.GetHeight(g)) / 2, tight); } y += h; break;
@@ -179,7 +186,7 @@ namespace Yanzi
                 }
                 Put(b, all.X, all.Y); OnTop();
             }
-            origin = new Point(card.X, card.Y); var l = spots.FirstOrDefault(s => s.Kind == Part.Line && s.Text == "写"); LineAt = l == null || shown < full - 2 ? Rectangle.Empty : new Rectangle(card.X + l.At.X, card.Y + l.At.Y - scroll, l.At.Width, l.At.Height); var f = Placed; if (f != null) f();
+            origin = new Point(card.X, card.Y); Stands = Whole; var l = spots.FirstOrDefault(s => s.Kind == Part.Line && s.Text == "写"); LineAt = l == null || shown < full - 2 ? Rectangle.Empty : new Rectangle(card.X + l.At.X, card.Y + l.At.Y - scroll, l.At.Width, l.At.Height); var f = Placed; if (f != null) f();
         }
         Point origin; public event Action Placed; public Rectangle Whole { get { return Visible ? new Rectangle(origin.X, origin.Y - Px(Hill), width, shown + Px(Hill)) : Rectangle.Empty; } }
         public void Typing(bool on) { if (typing == on) return; typing = on; if (Visible) Lay(); }

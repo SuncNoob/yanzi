@@ -19,7 +19,7 @@ try {
     $e = @($x.SelectNodes("//*[local-name()='extent']")); Say 'they keep their shape and fit the page' ([math]::Abs([double]$e[0].cx / $e[0].cy - 1440 / 852) -lt 0.01 -and [long]$e[0].cx -le 5731510 -and [long]$e[1].cy -le 5400000) "$($e[0].cx) $($e[0].cy) $($e[1].cy)"
   } else { Say 'two pictures in Word' $false $w }
   $p = Call 'Pdf' @($text); $s = if ($p -is [byte[]]) { [Text.Encoding]::GetEncoding(28591).GetString($p) } else { "$p" }; Say 'two pictures in a PDF' ([regex]::Matches($s, '/Subtype\s*/Image').Count -ge 2) $s.Substring(0, [Math]::Min(200, $s.Length))
-  foreach ($k in @("![x]($t\gone.png)", '没有这张图'), @('![x](https://example.com/a.jpg)', '还在网上')) { $g = Call 'Word' @($k[0]); Say "it says so: $($k[1])" ("$g" -match $k[1]) "$g" }
+  foreach ($k in @("![x]($t\gone.png)", '没有这张图'), @('![x](https://example.com/a.jpg)', '取不下来')) { $g = Call 'Word' @($k[0]); Say "it says so: $($k[1])" ("$g" -match $k[1]) "$g" }
   Say 'counted' ((Call 'Pictures' @($text)) -eq 2) (Call 'Pictures' @($text))
 } finally { Remove-Item -Recurse -Force -LiteralPath $t -ErrorAction SilentlyContinue }
 if ($script:bad) { "$($script:bad) WRONG"; exit 1 } else { 'all well' }

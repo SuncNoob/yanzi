@@ -96,10 +96,10 @@ namespace Yanzi
             return list.ToArray();
         }
 
-        public static bool Press(string combo)
+        public static bool Press(string combo, int hold = 4)
         {
             var chord = Chord(combo); if (chord == null) return false; long t0 = Clock.Ms;
-            foreach (var k in chord) { Send(Key(k, false)); Thread.Sleep(4); }
+            foreach (var k in chord) { Send(Key(k, false)); Thread.Sleep(hold); }
             foreach (var k in chord.Reverse()) { Send(Key(k, true)); Thread.Sleep(2); }
             Meter.Add('h', t0, Clock.Ms); return true;
         }
