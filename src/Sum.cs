@@ -33,7 +33,7 @@ namespace Yanzi
         /// <summary>LaTeX and the signs of a keyboard become one and the same plain writing.</summary>
         internal static string Plain(string t)
         {
-            t = t.Replace("$", "").Replace("\\left", "").Replace("\\right", "").Replace("\\dfrac", "\\frac").Replace("\\tfrac", "\\frac").Replace("\\,", "").Replace("\\;", "").Replace("\\ ", " ").Replace("\\!", ""); t = Regex.Replace(t, @"(\d)\s*\\frac\s*\{\s*(\d+)\s*\}\s*\{\s*(\d+)\s*\}", "($1+$2/$3)"); t = Braced(t, "\\text", (a, b) => "", 1); t = Braced(t, "\\mathrm", (a, b) => a, 1); t = Braced(t, "\\frac", (a, b) => "((" + a + ")/(" + b + "))", 2); t = Braced(t, "\\sqrt", (a, b) => b == null ? "sqrt(" + a + ")" : "((" + a + ")^(1/(" + b + ")))", 1);
+            t = t.Replace("$", "").Replace("===", "=").Replace("==", "=").Replace("**", "^").Replace("\\left", "").Replace("\\right", "").Replace("\\dfrac", "\\frac").Replace("\\tfrac", "\\frac").Replace("\\,", "").Replace("\\;", "").Replace("\\ ", " ").Replace("\\!", ""); t = Regex.Replace(t, @"(\d)\s*\\frac\s*\{\s*(\d+)\s*\}\s*\{\s*(\d+)\s*\}", "($1+$2/$3)"); t = Braced(t, "\\text", (a, b) => "", 1); t = Braced(t, "\\mathrm", (a, b) => a, 1); t = Braced(t, "\\frac", (a, b) => "((" + a + ")/(" + b + "))", 2); t = Braced(t, "\\sqrt", (a, b) => b == null ? "sqrt(" + a + ")" : "((" + a + ")^(1/(" + b + ")))", 1);
             foreach (var x in new[] { "\\times", "*", "\\cdot", "*", "\\div", "/", "\\pi", "π", "^\\circ", "°", "^{\\circ}", "°", "\\circ", "°", "\\leqslant", "≤", "\\geqslant", "≥", "\\leq", "≤", "\\geq", "≥", "\\le", "≤", "\\ge", "≥", "\\neq", "≠", "\\ne", "≠", "\\approx", "≈", "\\lt", "<", "\\gt", ">", "×", "*", "·", "*", "÷", "/", "−", "-", "–", "-", "＋", "+", "＝", "=", "（", "(", "）", ")", "，", ",", "：", ":", "；", ";", "²", "^2", "³", "^3", "½", "(1/2)", "\\%", "%", "[", "(", "]", ")", "\\{", "(", "\\}", ")", "{", "(", "}", ")", "\\log", "log", "\\ln", "ln", "\\lg", "lg", "\\sin", "sin", "\\cos", "cos", "\\tan", "tan", "\\cot", "cot", "\\arcsin", "arcsin", "\\arccos", "arccos", "\\arctan", "arctan", "\\alpha", "α", "\\beta", "β", "\\theta", "θ" }.Select((v, n) => new { v, n }).GroupBy(x => x.n / 2).Select(g => g.Select(x => x.v).ToArray())) t = t.Replace(x[0], x[1]);
             t = Regex.Replace(t, @"(?<=\d),(?=\d{3}(?!\d))", ""); return t.Trim();
         }
@@ -69,13 +69,14 @@ namespace Yanzi
         static readonly Regex relation = new Regex(@"(<=|>=|!=|≤|≥|≠|≈|=|<|>)");
         public static string Short(double v) { return Math.Abs(v) >= 1e15 || v != 0 && Math.Abs(v) < 1e-6 ? v.ToString("0.####e0", CultureInfo.InvariantCulture) : (Math.Round(v, 6) + 0.0).ToString("0.######", CultureInfo.InvariantCulture); }
         static bool Near(double a, double b, bool about) { double d = Math.Abs(a - b), m = Math.Max(1, Math.Max(Math.Abs(a), Math.Abs(b))); return about ? d <= Math.Max(0.006, m * 0.006) : d <= m * 1e-6; }
+        static readonly Regex rounded = new Regex(@"^\s*-?\d+\.(\d{2,})\s*$");
 
         /// <summary>"x=2: x^2-5x+6=0; 2x=4". Null when all of it holds, else what does not, with both sides reckoned.</summary>
         public static string Wrong(string claim)
         {
             string t = Plain(claim); var vars = new Dictionary<string, double>(); int cut = t.IndexOf(':'); if (cut > 0)
             {
-                foreach (var one in t.Substring(0, cut).Split(',', ';')) { var kv = one.Split('='); if (kv.Length != 2 || kv[0].Trim().Length == 0) return "「" + claim.Trim() + "」冒号前面要写 x=2, y=3 这样的值"; try { vars[kv[0].Trim()] = Of(kv[1], vars); } catch (Miss m) { return m.Message; } } t = t.Substring(cut + 1);
+                foreach (var one in t.Substring(0, cut).Split(',', ';')) { var kv = one.Split('='); if (kv.Length == 2 && kv[0].Trim().Length > 0) try { vars[kv[0].Trim()] = Of(kv[1], vars); } catch (Miss) { } } t = t.Substring(cut + 1);       // words before the colon that give no value are only a heading
             }
             int held = 0; foreach (var one in t.Split(';')) if (one.Trim().Length > 0)
                 {
@@ -83,7 +84,7 @@ namespace Yanzi
                     {
                         for (int n = 0; n + 2 < bits.Length; n += 2)
                         {
-                            double a = Of(bits[n], vars), b = Of(bits[n + 2], vars); string r = bits[n + 1]; bool ok = !double.IsNaN(a) && !double.IsNaN(b) && (r == "=" ? Near(a, b, false) : r == "≈" ? Near(a, b, true) : r == "≠" || r == "!=" ? !Near(a, b, false) : r == "<" ? a < b && !Near(a, b, false) : r == ">" ? a > b && !Near(a, b, false) : r == "≤" || r == "<=" ? a < b || Near(a, b, false) : a > b || Near(a, b, false));
+                            double a = Of(bits[n], vars), b = Of(bits[n + 2], vars); string r = bits[n + 1]; bool ok = !double.IsNaN(a) && !double.IsNaN(b) && (r == "=" ? Near(a, b, false) || rounded.IsMatch(bits[n + 2]) && Math.Abs(a - b) <= 0.5001 * Math.Pow(10, -rounded.Match(bits[n + 2]).Groups[1].Length) : r == "≈" ? Near(a, b, true) : r == "≠" || r == "!=" ? !Near(a, b, false) : r == "<" ? a < b && !Near(a, b, false) : r == ">" ? a > b && !Near(a, b, false) : r == "≤" || r == "<=" ? a < b || Near(a, b, false) : a > b || Near(a, b, false));
                             if (!ok) return "「" + one.Trim() + "」" + (vars.Count > 0 ? "把 " + string.Join("、", vars.Select(x => x.Key + "=" + Short(x.Value))) + " 代进去" : "算出来") + "不成立：左边是 " + Short(a) + "，右边是 " + Short(b); held++;
                         }
                     }

@@ -41,6 +41,11 @@ namespace Yanzi
         {
             var l = Pieces(s, cell, 0.2); if (l.Count == 0) return -1; if (l.Count > 6) return -2; long v = 0; foreach (var p in l) { var ink = Ink(p); double wide = p.Box.Width / (double)p.Box.Height, best = 9, next = 9; int n = -1; foreach (var f in Forms()) { double d = Math.Abs(wide - f.Wide) * 0.45; for (int i = 0; i < ink.Length; i++) d += Math.Abs(ink[i] - f.Ink[i]) / ink.Length; if (d < best) { if (f.N != n) next = best; best = d; n = f.N; } else if (d < next && f.N != n) next = d; } if (best > 0.27 || best > 0.17 && next - best < 0.02) return -2; v = v * 10 + n; } return v > 9999999 ? -2 : (int)v;
         }
+        /// <summary>The number that a cell shows, told by the other cells of the same board: one page writes all its fives alike. -2 when it looks like none of them, or like two.</summary>
+        public static int Like(Shot s, Rectangle cell, IEnumerable<KeyValuePair<Rectangle, int>> known)
+        {
+            var l = Pieces(s, cell, 0.2); if (l.Count != 1) return -2; var ink = Ink(l[0]); double wide = l[0].Box.Width / (double)l[0].Box.Height, best = 9, next = 9; int n = -2; foreach (var k in known) { var q = Pieces(s, k.Key, 0.2); if (q.Count != 1) continue; var other = Ink(q[0]); double d = Math.Abs(wide - q[0].Box.Width / (double)q[0].Box.Height) * 0.45; for (int i = 0; i < ink.Length; i++) d += Math.Abs(ink[i] - other[i]) / ink.Length; if (d < best) { if (k.Value != n) next = best; best = d; n = k.Value; } else if (d < next && k.Value != n) next = d; } return best < 0.13 && next - best > 0.03 ? n : -2;
+        }
         /// <summary>Whether anything at all stands in the cell.</summary>
         public static bool Blank(Shot s, Rectangle cell) { return Pieces(s, cell, 0.12).Count == 0; }
     }
@@ -55,12 +60,17 @@ namespace Yanzi
         /// <summary>The cell at a place, or -1.</summary>
         public int Under(Point p) { int c = (int)Math.Round((p.X - x0) / px), r = (int)Math.Round((p.Y - y0) / py); return r < 0 || c < 0 || r >= Rows || c >= Cols ? -1 : r * Cols + c; }
 
-        public static Board Fit(Rectangle guess, int rows, int cols, bool cross, Rectangle screen) { double w = guess.Width / (double)(cross ? cols - 1 : cols), h = guess.Height / (double)(cross ? rows - 1 : rows); var r = guess; r.Inflate((int)(w * 1.3) + 4, (int)(h * 1.3) + 4); r.Intersect(screen); return Fit(Shot.Of(r), guess, rows, cols, cross); }
-        internal static Board Fit(Shot s, Rectangle guess, int rows, int cols, bool cross)
+        /// <summary>A board whose lines have been found already.</summary>
+        public static Board On(Seek.Found f, bool cross)
+        {
+            var b = new Board { Rows = cross ? f.Rows + 1 : f.Rows, Cols = cross ? f.Cols + 1 : f.Cols, Cross = cross, px = f.Box.Width / (double)f.Cols, py = f.Box.Height / (double)f.Rows, Sure = 99 }; b.x0 = f.Box.X + (cross ? 0 : b.px / 2); b.y0 = f.Box.Y + (cross ? 0 : b.py / 2); b.Box = f.Box; if (cross) b.Box.Inflate((int)(b.px / 2), (int)(b.py / 2)); return b;
+        }
+        public static Board Fit(Rectangle guess, int rows, int cols, bool cross, Rectangle screen, bool count = true) { double w = guess.Width / (double)(cross ? cols - 1 : cols), h = guess.Height / (double)(cross ? rows - 1 : rows); var r = guess; r.Inflate((int)(w * 1.3) + 4, (int)(h * 1.3) + 4); r.Intersect(screen); return Fit(Shot.Of(r), guess, rows, cols, cross, count); }
+        internal static Board Fit(Shot s, Rectangle guess, int rows, int cols, bool cross, bool count = true)
         {
             var b = new Board { Rows = rows, Cols = cols, Cross = cross }; double pw = guess.Width / (double)(cross ? cols - 1 : cols), ph = guess.Height / (double)(cross ? rows - 1 : rows); if (s == null) throw new Miss("这块画面取不到"); int l = guess.X - s.At.X, t = guess.Y - s.At.Y; var gx = Edges(s, true, t, t + guess.Height); double sx, sy; int nx = cross ? cols : cols + 1, ny = cross ? rows : rows + 1; double ox = l, oy = t, qx = pw, qy = ph;
             sx = Lattice(gx, nx, ref ox, ref qx, 0.13); var gy = Edges(s, false, (int)ox, (int)(ox + qx * (nx - 1))); bool square = Math.Abs(pw / ph - 1) < 0.1; if (square) { double c = t + guess.Height / 2.0; qy = qx; oy = c - qy * (ny - 1) / 2; } sy = Lattice(gy, ny, ref oy, ref qy, square ? 0.03 : 0.13); if (square && Math.Abs(qx / qy - 1) > 0.04) { }
-            if (nx > 9) { int k = Recount(gx, nx, ref ox, qx); cols += k - nx; nx = k; b.Cols = cols; gy = Edges(s, false, (int)ox, (int)(ox + qx * (nx - 1))); } if (ny > 9) { int k = Recount(gy, ny, ref oy, qy); rows += k - ny; ny = k; b.Rows = rows; }
+            if (count && nx > 9) { int k = Recount(gx, nx, ref ox, qx); cols += k - nx; nx = k; b.Cols = cols; gy = Edges(s, false, (int)ox, (int)(ox + qx * (nx - 1))); } if (count && ny > 9) { int k = Recount(gy, ny, ref oy, qy); rows += k - ny; ny = k; b.Rows = rows; }
             b.px = qx; b.py = qy; b.x0 = s.At.X + ox + (cross ? 0 : qx / 2); b.y0 = s.At.Y + oy + (cross ? 0 : qy / 2); b.Sure = Math.Min(sx, sy); double hw = cross ? qx * 0.5 : 0, hh = cross ? qy * 0.5 : 0; b.Box = Rectangle.FromLTRB((int)(s.At.X + ox - hw), (int)(s.At.Y + oy - hh), (int)Math.Ceiling(s.At.X + ox + qx * (nx - 1) + hw), (int)Math.Ceiling(s.At.Y + oy + qy * (ny - 1) + hh)); return b;
         }
         /// <summary>On a big board nobody counts the lines right at a glance: a line at the end that is not there goes, one that is there beyond the end comes in.</summary>

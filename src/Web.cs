@@ -19,6 +19,8 @@ namespace Yanzi
             var under = Windows.Describe(owner); return Web(under) && reader.Page(front.Handle) < 0 ? under : front;
         }
 
+        /// <summary>Letters and digits only: 「Tic Tac Toe」 is the page called 「Tic-Tac-Toe - Play」.</summary>
+        static string Bare10(string s) { return Regex.Replace(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+", ""); }
         static readonly Regex offer = new Regex(@"^(翻译\s.*页面|Translate\s.*page)", RegexOptions.IgnoreCase), translate = new Regex("翻译|译成|译为|translat", RegexOptions.IgnoreCase);
 
         /// <summary>Edge offers to translate every page in another language. The bubble covers a corner of the page and costs a round, so it is closed, unless the task is about translating or the window is not ours.</summary>

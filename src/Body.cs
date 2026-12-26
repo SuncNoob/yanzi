@@ -281,7 +281,7 @@ namespace Yanzi
         void Ours(Win w)
         {
             if (Dry.Page != null) return; IntPtr h = w.Handle; while (Native.GetWindow(h, 4) != IntPtr.Zero) h = Native.GetWindow(h, 4);
-            if (!strangers.Contains(h)) return; var root = Windows.Describe(h); if (Spoken(root) || h == first && front9.IsMatch(Goal ?? "")) { strangers.Remove(h); return; }
+            if (!strangers.Contains(h)) return; var root = Windows.Describe(h); if (Spoken(root) || h == first && (front9.IsMatch(Goal ?? "") || Pilot.Before10(Goal ?? ""))) { strangers.Remove(h); return; }
             throw new Miss("「" + Yanzi.Scene.Cut(root.Title.Length > 0 ? root.Title : root.App, 40) + "」是用户原来就开着的窗口，任务没有提到它，不能动" + (ours9 != IntPtr.Zero && ours9 != h && Windows.Shown(ours9) ? "。你自己开的「" + Yanzi.Scene.Cut(Windows.Describe(ours9).Title, 40) + "」在它后面，写 switch 它的名字" : ""));
         }
 
@@ -362,7 +362,7 @@ namespace Yanzi
             if (o.Ok && a.Verb != "note" && a.Verb != "calc" && a.Verb != "data" && a.Verb != "compose" && a.Verb != "glean")
             {
                 if (a.Expect != null) { if (Appears(a.Expect, 5000, 1300, stale)) Add(o, "看到了「" + a.Expect + "」"); else { o.Break = true; Add(o, "没有出现「" + a.Expect + "」" + (a.Verb == "click" && spot.IsMatch(a.Target) ? "，坐标估不准就写「它上面的字」，会放大画面去找" : "")); } }
-                var now = Windows.Describe(Native.GetForegroundWindow());
+                var now = Beneath(Windows.Describe(Native.GetForegroundWindow()));
                 if ((now.Handle != was.Handle || now.Title != was.Title) && Web(now)) came = Clock.Ms; if (now.Handle != was.Handle || now.Title != was.Title) Add(o, "现在前台是" + now.App + "「" + Yanzi.Scene.Cut(now.Title, 50) + "」");
             }
             if (mine != null && turns != null && o.Ok && !o.Skip && a.Verb != "look" && a.Verb != "ask" && a.Verb != "done" && !o.Note.Contains("画面没有变化")) lesson.Add(mine); if (o.Ok && !o.Break && silent9.IndexOf(" " + a.Verb + " ", StringComparison.Ordinal) < 0) reader.Ahead(true); o.Ms = (int)(Clock.Ms - t);
@@ -737,7 +737,7 @@ namespace Yanzi
                     }
                 case "wait":
                     if (a.Target.Length == 0) { Nap.For(Math.Min(a.Count, 10000)); return o; }
-                    { long began = Clock.Ms; IntPtr self = Native.GetForegroundWindow(); string words = Key(a.Target); var at9 = Windows.Describe(self); bool web = Web(at9), again9 = vain9 == self && vainAs9 == at9.Title; if (Appears(a.Target, again9 ? 6000 : web ? 25000 : 15000, web ? 2200 : 1300, new HashSet<IntPtr>(Windows.All().Where(w => w.Handle != self && Key(w.Title).Contains(words)).Select(w => w.Handle)))) Add(o, akin != null ? "看到了（界面上叫「" + akin + "」）" : "看到了"); else if (spared8) Add(o, "不等了，下一步已经清楚"); else { o.Break = true; var behind = Windows.All().FirstOrDefault(w => w.Handle != Native.GetForegroundWindow() && words.Length > 1 && Key(w.Title).Contains(words)); if (behind != null) { Add(o, "「" + Yanzi.Scene.Cut(behind.Title, 60) + "」本来就开着，在别的窗口后面，没有新的出现。要用它就写 switch " + a.Target); return o; } vain9 = self; vainAs9 = Windows.Describe(self).Title; Add(o, "等了 " + (Clock.Ms - began + 500) / 1000 + " 秒，没有出现「" + a.Target + "」，前台是「" + Yanzi.Scene.Cut(vainAs9, 40) + "」，" + (excuse != null ? excuse + "，再等多半也没有。换条路更快，比如直接 open 那一页的网址" : "窗口里也没有新的内容")); } }
+                    { long began = Clock.Ms; var at9 = Beneath(Windows.Describe(Native.GetForegroundWindow())); IntPtr self = at9.Handle; string words = Key(a.Target); if (Web(at9) && Clock.Ms - came < 15000 && Bare10(a.Target).Length > 2 && Bare10(at9.Title).Contains(Bare10(a.Target))) { Add(o, "看到了"); return o; } bool web = Web(at9), again9 = vain9 == self && vainAs9 == at9.Title; if (Appears(a.Target, again9 ? 6000 : web ? 25000 : 15000, web ? 2200 : 1300, new HashSet<IntPtr>(Windows.All().Where(w => w.Handle != self && Key(w.Title).Contains(words)).Select(w => w.Handle)))) Add(o, akin != null ? "看到了（界面上叫「" + akin + "」）" : "看到了"); else if (spared8) Add(o, "不等了，下一步已经清楚"); else { o.Break = true; var behind = Windows.All().FirstOrDefault(w => w.Handle != Native.GetForegroundWindow() && words.Length > 1 && Key(w.Title).Contains(words)); if (behind != null) { Add(o, "「" + Yanzi.Scene.Cut(behind.Title, 60) + "」本来就开着，在别的窗口后面，没有新的出现。要用它就写 switch " + a.Target); return o; } vain9 = self; vainAs9 = Windows.Describe(self).Title; Add(o, "等了 " + (Clock.Ms - began + 500) / 1000 + " 秒，没有出现「" + a.Target + "」，前台是「" + Yanzi.Scene.Cut(vainAs9, 40) + "」，" + (excuse != null ? excuse + "，再等多半也没有。换条路更快，比如直接 open 那一页的网址" : "窗口里也没有新的内容")); } }
                     return o;
                 case "glean": eye.Rest(130, 700); Glean(a, o); return o; case "compose": Compose(a, o); return o;
                 case "note":
@@ -1549,7 +1549,7 @@ namespace Yanzi
         void Guard(string what, Point p)
         {
             Uncover(p);
-            var under = Windows.Describe(Native.GetAncestor(Native.WindowFromPoint(new Native.POINT { X = p.X, Y = p.Y }), 2)); string why; if (tools8.IsMatch(what)) Shut8(under);
+            var under = Windows.Describe(Native.GetAncestor(Native.WindowFromPoint(new Native.POINT { X = p.X, Y = p.Y }), 2)); string why; if (tools8.IsMatch(what)) Shut8(under); if (takes10.IsMatch((what ?? "").Trim()) && Web(under) && Cookies(what, reader.Read(900).Items)) throw new Miss(cookies10);
             Weigh(Gate.Press(what, under, out why), why); Ours(under); if (Dialog(under) && Regex.IsMatch(Regex.Replace(what, @"\(&?\w\)|&", "").Trim(), "^(是|yes|替换|覆盖|replace|overwrite)$", RegexOptions.IgnoreCase)) Over(); if (Regex.IsMatch(Key(what), "^(删除|移除|删除文件|delete|remove)$")) Erase(under);
         }
 
@@ -1797,12 +1797,18 @@ namespace Yanzi
             string at = Native.GetForegroundWindow() + "|" + key; long last; if (barren8.TryGetValue(at, out last) && last > Hand.At && Clock.Ms - last < 9000) return false; long t = Clock.Ms; bool got = reader.Reveal(fit); if (!got && Clock.Ms - t > 500) barren8[at] = Clock.Ms; return got;
         }
 
+        static readonly Regex closes10 = new Regex(@"^(?:关闭|关掉|关上|close|dismiss|[x×✕✖])(?:广告|提示|弹窗| ?ads?)?$", RegexOptions.IgnoreCase);
+        internal static readonly Regex takes10 = new Regex(@"^(?:accept|allow|agree(?: to)?|i (?:accept|agree)|同意|接受|允许)(?: ?(?:all|全部|所有))?(?: ?(?:cookies?|并(?:继续|关闭)|(?:and|&) (?:continue|close)))?$|^(?:全部|所有)(?:接受|同意|允许)$", RegexOptions.IgnoreCase), spares10 = new Regex(@"^(?:reject|decline|refuse|deny|disagree)(?: ?(?:all|optional|non.?essential))?(?: cookies?)?$|^(?:(?:use |accept |allow )?only |use )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?$|^(?:全部)?拒绝(?:全部|所有|非必要)?(?: ?cookies?)?$|^(?:仅|只)(?:使?用|限|接受|允许)?(?:必要|必需).{0,8}$|^continue without accepting$", RegexOptions.IgnoreCase);
+        /// <summary>Whether a button gives a web site leave to gather what it likes about the person. That is theirs to give: refusing is what is done unasked.</summary>
+        bool Cookies(string name, IEnumerable<Item> all) { return takes10.IsMatch((name ?? "").Trim()) && !Regex.IsMatch(Goal ?? "", "cookie|接受|同意|accept|agree", RegexOptions.IgnoreCase) && all.Any(i => (i.Name ?? "").IndexOf("cookie", StringComparison.OrdinalIgnoreCase) >= 0); }
+        static Item Spare(IEnumerable<Item> all) { return all.FirstOrDefault(i => !i.Disabled && !i.Words && spares10.IsMatch((i.Name ?? "").Trim())); }
+        const string cookies10 = "这是同意网站收集信息的按钮，他没有说要同意，不点。页面上没有「拒绝」，就到「管理」「设置」（Manage、Settings）里拒绝；挡不着要做的事就不管它";
         Item Named(string name, int ms, bool words = false, bool only = false)       // only: from the list, never by pointing at the picture
         {
             string want = Key(name); if (want.Length == 0) return null; long t = Clock.Ms; int seen = 0; bool scrolled = false, opened = false, turned = false, far = false, asked8 = false;       // far: a long page, whose text has said already what is on it
             while (true)
             {
-                var all = reader.Read(1200); var page = Web(all.Front) ? Sheet(all, all.Front.Handle) : null; var best = all.Items.Where(i => !(page != null && i.Kind == "输入框" && Key(i.Name) == "搜索框" && !page.Box.Contains(i.Center))).Select(i => new { i, f = Rank(i, want, words, only, name.Trim()) }).Where(x => x.f > 0).Select(x => new { x.i, f = x.f + (page != null && x.i != page && page.Box.Contains(x.i.Center) ? 80 : 0) + (filling && Box(x.i) ? 60 : 0) }).OrderByDescending(x => x.f).FirstOrDefault();
+                var all = reader.Read(1200); var page = Web(all.Front) ? Sheet(all, all.Front.Handle) : null; bool shut10 = page != null && closes10.IsMatch(name.Trim()); /* 「关闭」 on a page is the button of the advertisement or the notice, never the tab or the window that the page is in */ if (page != null && !words && !only && Cookies(name, all.Items)) { var spare = Spare(all.Items); if (spare != null) return spare; throw new Miss(cookies10); } var best = all.Items.Where(i => !(page != null && !page.Box.Contains(i.Center) && (shut10 || i.Kind == "输入框" && Key(i.Name) == "搜索框"))).Select(i => new { i, f = Rank(i, want, words, only, name.Trim()) }).Where(x => x.f > 0).Select(x => new { x.i, f = x.f + (page != null && x.i != page && page.Box.Contains(x.i.Center) ? 80 : 0) + (filling && Box(x.i) ? 60 : 0) }).OrderByDescending(x => x.f).FirstOrDefault();
                 if (!asked8 && !only && Web(all.Front) && (best == null || filling && !(Box(best.i) && Key(best.i.Name) == want))) { asked8 = true; var blank = reader.Blank(i => Key(i.Name) == want ? 100 : filling ? Fit(i, want, false) : 0); if (blank != null) { eye.Settle(eye.Latest, 160, 90, 700); return blank; } }
                 if (best != null) return only ? best.i : Core(best.i, all.Items);
                 if (!scrolled) { scrolled = true; int into = Web(all.Front) ? reader.Into(name.Trim()) : -2; far = into != -2; bool both8 = !far && Regex.IsMatch(name, "[A-Za-z]{3}|[\u4e00-\u9fff]{2}"); if (both8) turned = true;       // the same thing in the other language is looked for on the same way through
@@ -1816,7 +1822,7 @@ namespace Yanzi
                 }
                 // Not in the list: many programs draw their own buttons. Let the model point at it in the picture, now and once more at the end.
                 if (only) { if (hurry && Clock.Ms - t > 120 || Clock.Ms - t > ms || Still6(t, 1200) && !Windows.Busy()) return null; Nap.Till(90); continue; }       // at rest: waiting longer brings nothing
-                if (seen == 0 && Clock.Ms - t > 250 || seen == 1 && Clock.Ms - t > ms - 900) { seen++; var p = Spot(name); if (p != null) return new Item { Kind = "画面", Name = name, Box = new Rectangle(p.Value.X - 1, p.Value.Y - 1, 2, 2) }; }
+                if (seen == 0 && Clock.Ms - t > 250 || seen == 1 && Clock.Ms - t > ms - 900) { seen++; var p = Spot(name); if (p != null && shut10 && !page.Box.Contains(p.Value)) p = null; if (p != null) return new Item { Kind = "画面", Name = name, Box = new Rectangle(p.Value.X - 1, p.Value.Y - 1, 2, 2) }; }
                 if (Clock.Ms - t > ms) return null;
                 Nap.Till(120);
             }
