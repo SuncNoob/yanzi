@@ -19,6 +19,28 @@ namespace Yanzi
         // sums that stand in the words without a $ around them: 「35 × 2 = 70」. A quotient with a rest, 7÷2=3……1, is not one
         static readonly Regex loose = new Regex(@"(?<![\dA-Za-zα-ω.)）²³^+\-−×÷*/]\s*)[\d(（][\d\s+\-−×÷*/().（）^²³]*[+×÷*/−-][\d\s+\-−×÷*/().（）^²³]*[=＝≈]\s*(?>[-−]?\d+(?:\.\d+)?)(?!\s*(?:[\dA-Za-zα-ω²³%°/×÷*+^(（…余-]|\.\.))");
 
+        static readonly Regex coded = new Regex(@"^(?:js|javascript|run js)(?:\s*(?:存?为|->|→)?\s*\{?[^{}]{0,24}\}?)?\s*[：:]?$", RegexOptions.IgnoreCase), closed = new Regex(@"^\W*(?:end|完|结束)\W*$", RegexOptions.IgnoreCase), code = new Regex(@"^(?:var|let|const)\s+\w+\s*=|^(?:function\s*\w*|for|while|if)\s*\(.*[{;)]\s*$|^(?:print|console\.log)\s*\(|\.(?:forEach|map|filter|reduce|push|join)\s*\(|=>\s*\{|^\s*\}\s*\)?;?$|;\s*print\(");
+        /// <summary>Whether something to be reckoned has been begun inside of the explanation and not ended yet. The end that comes next ends that, and not the whole.</summary>
+        public static bool Coding(IEnumerable<string> lines) { bool open = false; foreach (var x in lines.Select(y => y.Trim())) if (coded.IsMatch(x)) open = true; else if (open && (closed.IsMatch(x) || Regex.IsMatch(x, @"^#+\s"))) open = false; return open; }
+        /// <summary>Takes out what only a machine can read. Nobody who is learning is to see it.</summary>
+        public static List<string> Codes(IEnumerable<string> lines, out List<string> rest)
+        {
+            var l = new List<string>(); rest = new List<string>(); List<string> own = null; bool loosely = false; foreach (var x in lines)
+            {
+                string s = x.Trim(); if (coded.IsMatch(s)) { own = new List<string>(); l.Add(""); loosely = false; continue; } if (own != null && !loosely) { if (closed.IsMatch(s)) { own = null; continue; } if (!Regex.IsMatch(s, @"^#+\s")) { own.Add(x); l[l.Count - 1] = string.Join("\n", own); continue; } own = null; }
+                if (code.IsMatch(s)) { if (own == null) { own = new List<string>(); l.Add(""); loosely = true; } own.Add(x); l[l.Count - 1] = string.Join("\n", own); continue; } own = null; rest.Add(x);
+            }
+            l.RemoveAll(x => x.Trim().Length == 0); return l;
+        }
+        static readonly Regex posed = new Regex(@"[?？]|求|证明|多少|几[个种次条天年]|等于|值为|值是|取值|范围|[（(]\s*[)）]|_{2,}|判断|计算|解(?:方程|不等式)|最[大小]");
+        /// <summary>Whether the first page says what is asked. Who has a problem looked up for him has never seen it.</summary>
+        public static bool Posed(IEnumerable<string> lines) { string s = string.Join("\n", lines.Select(x => x.Trim()).SkipWhile(x => x.Length == 0 || x[0] == '#').TakeWhile(x => !x.StartsWith("#", StringComparison.Ordinal)).Where(x => !claimed.IsMatch(x))); return s.Length > 14 && posed.IsMatch(s); }
+        /// <summary>「5*2+10*10=108: 5*2+10*10」 and 「总和=108: 1+3+3」: the equal sign stands before the colon. What is meant is plain.</summary>
+        static string Meant(string claim)
+        {
+            var m = Regex.Match(claim, @"^(?<a>[^:：]+?)\s*[=＝]\s*(?<v>[-−]?\d+(?:\.\d+)?)\s*[:：]\s*(?<e>[^=＝<>≈≠≤≥;；]+)$"); if (!m.Success) return claim; string a = m.Groups["a"].Value.Trim(), e = m.Groups["e"].Value.Trim(); if (Regex.IsMatch(a, @"^[\d\s+\-−×÷*/().（）^²³]+$")) return a + "=" + m.Groups["v"].Value; return e.Contains(a) ? claim : e + "=" + m.Groups["v"].Value;       // the letter stands in it as well: then a value is given, and nothing is claimed
+        }
+
         /// <summary>Throws a Miss that says what is wrong, for whoever wrote it. again: it has been sent back once already. Then what is wrong in the drawing is left out of it; what is wrong in the sums still goes back.</summary>
         public static Lesson Of(string name, IEnumerable<string> given, bool again = false)
         {
@@ -26,7 +48,7 @@ namespace Yanzi
             foreach (var raw in lines)
             {
                 row++; string s = raw.Trim(); if (s.Length == 0 || s.StartsWith("```", StringComparison.Ordinal)) continue; if (s[0] == '#') { p = new Page { Title = title.Match(s).Groups["t"].Value.Trim(), Figure = figure, At = l.Pages.Count + 1 }; l.Pages.Add(p); continue; }
-                Match m = claimed.Match(s); if (m.Success) { page(); string no = Sum.Wrong(m.Groups["t"].Value); if (no == null) l.Held++; else if (no.Contains("不成立")) wrong.Add("验 " + m.Groups["t"].Value.Trim() + "：" + no); else l.Unread.Add(no); continue; }
+                Match m = claimed.Match(s); if (m.Success) { page(); string no = Sum.Wrong(Meant(m.Groups["t"].Value.Trim())); if (no == null) l.Held++; else if (no.Contains("不成立")) wrong.Add("验 " + m.Groups["t"].Value.Trim() + "：" + no); else l.Unread.Add(no); continue; }
                 m = drawn.Match(s); if (!m.Success && Figure.Reads(s)) m = drawn.Match("图 " + s); if (m.Success && !Regex.IsMatch(m.Groups["t"].Value, "^(?:像|的|里|中|上|形|象|出|一)")) { page(); foreach (var one in m.Groups["t"].Value.Split('；', ';')) try { if (figure.Moves(one)) { figure = blank(); p.Figure = figure; } figure.Add(one, p.At); p.New = true; } catch (Miss x) { if (again) l.Unread.Add(x.Message); else if (Regex.IsMatch(x.Message, "看不懂|少写了点")) odd.Add(x.Message); else wrong.Add(x.Message); } continue; }
                 if (sign.IsMatch(s)) { page().Signs.Add(s); continue; } m = asks.Match(s); if (m.Success) { page().Ask = m.Groups["t"].Value.Trim(); continue; } if (p != null && p.Ask == null && p.Words.Count > 0 && (answers.IsMatch(s) || hints.IsMatch(s)) && Regex.IsMatch(p.Words[p.Words.Count - 1], "[?？]|多少|几")) { p.Ask = p.Words[p.Words.Count - 1]; p.Words.RemoveAt(p.Words.Count - 1); /* the question stands there without its word */ } if (p != null && p.Ask != null) { m = answers.Match(s); if (m.Success) { p.Answer = m.Groups["t"].Value.Trim(); continue; } m = hints.Match(s); if (m.Success) { p.Hint = m.Groups["t"].Value.Trim(); continue; } } page().Words.Add(s);
             }

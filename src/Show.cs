@@ -31,6 +31,8 @@ $x^2 - 4x + 3 = (x-2)^2 - 1$
 end
 - 式子都写在 $ 里，用 LaTeX。每个算出来的结果写一行 验 字母=值: 要成立的式子，程序真的去算，错了会退给你，他看不到。只写数、字母和运算，写不成算式的话不用验。
 - 图 只有几何题和函数题才画，应用题、概率题不硬画。一行里用分号隔开，行首一定写 图：函数 式子 从 a 到 b；点 A 1,0；线 A B；虚线 A B；向量 A B；三角形 A B C；多边形 A B C D；圆 O 3；角 A B C 60°；直角 A B C；标 A B 5 cm；涂 A B C；竖线 x=2；横线 y=1；坐标系。垂足、中点、交点不用自己算：点 H 垂足 C A B（C 到 AB）；点 M 中点 A B；点 P 交点 A B C D。前面步骤画过的后面还在，新画的自动变红。几何题一定画图，圆心也先写 点 O 0,0，点的坐标要和题目的长度、角度对得上。
+- 讲稿里不写代码。要试选项、数个数、找配对，先单独写 js，看到结果再写 lesson。「只有这个满足」这类话，别的都试过才能写。
+- 题是你找来的或你出的，他没见过：第 1 步标题写 题目，把原题写全，已知什么、问什么、选项都在，末尾写出处；这一步可以超过 80 个字。
 - 要指着屏幕上的原题讲，在那一步写 圈 「题里的字」 或 线 「题里的字」 几个字。
 - 他要的是讲懂，不是代写：最后一步出一道同类的小题问他（问、提示、答案 各一行），答案也写一行 验。他只要答案时才直接 答：。
 - 他中途问为什么，程序会把他的话交给你：只针对那一处再写一个短的 lesson，一到两步，讲完自动接回原来的下一步。
@@ -144,10 +146,18 @@ end
         // ---- an explanation in steps ----
         static readonly Regex lessons9 = new Regex(@"^(?:lesson|讲题|讲解)\s*[：:]?\s*(?<w>.*)$", RegexOptions.IgnoreCase), on9 = new Regex(@"^(?:下一步|继续|接着讲?|往下讲?|懂了|明白了?|嗯+|好的?|ok|知道了|会了|next)[。.!！~]*$", RegexOptions.IgnoreCase), back9 = new Regex("^(?:上一步|退回去?|回去|前一步|再看一遍上一步)[。.!！~]*$"), wonders9 = new Regex(@"为什么|为啥|怎么|什么意思|哪来|不懂|没懂|不会|不明白|没明白|看不懂|讲讲|解释|[?？]$|吗$|呢$"); List<Lesson.Page> rest9; int unsaid9, faults9;
 
+        const string unposed10 = "他没见过这道题，还没有给他看：第 1 步要把原题写全，标题写 题目，已知什么、问什么、有选项的把选项都写上，末尾写出处（哪年哪张卷子，自己出的就写自己出的）。整篇重写一遍"; bool posed10;
+        static readonly Regex finds10 = new Regex("(?:找|搜|查|挑|选|出|来|整|弄)(?:[一二两三几]|个|些|点)?[道个套]?[^，。！？：:这那]{0,14}题(?!.{0,3}[：:])|讲(?:解|讲)?[一两几][道个][^，。！？：:这那]{0,14}题(?!.{0,3}[：:])");
+        /// <summary>Whether the problem is still to be found or made up. Then he does not know it.</summary>
+        internal static bool Finds10(string wish) { return finds10.IsMatch(wish ?? ""); }
+        static string Reckoned10(string code, Dictionary<string, string> texts) { try { string s = Script.Run(code, texts, 3000).Trim(); return s.Length == 0 ? "什么都没有算出来" : Yanzi.Scene.Cut(s.Replace("\r", "").Replace("\n", " ⏎ "), 400); } catch (Miss x) { return "跑不了：" + Yanzi.Scene.Cut(x.Message, 120); } }
+
         /// <summary>Shows it page by page. Null when he has been through it, else what he said, for the model.</summary>
         string Teach9(string name, List<string> lines)
         {
-            if (!told10 && !lines.Any(x => x.TrimStart().StartsWith("#", StringComparison.Ordinal))) { told10 = true; throw new Miss("还没有给他看：没有分步。照下面的写法整篇重写一遍\n" + lessonHow10); } Lesson l; try { l = Lesson.Of(name, lines, faults9 > 0); } catch (Miss) { faults9++; throw; } if (l.Sums && l.Held == 0 && unsaid9++ < 1) throw new Miss("讲稿里有算式，却一处都没有验过" + (l.Unread.Count > 0 ? "（" + l.Unread[0] + "）" : "") + "。每个结果加一行 验 x=3: 2x+1=7（冒号前写字母的值，后面写要成立的式子），程序替你算，对了才给他看。整篇重写一遍"); int first = 0; if (rest9 != null) { l.Pages.AddRange(rest9); rest9 = null; }
+            if (!told10 && !lines.Any(x => x.TrimStart().StartsWith("#", StringComparison.Ordinal))) { told10 = true; throw new Miss("还没有给他看：没有分步。照下面的写法整篇重写一遍\n" + lessonHow10); } List<string> rest; var codes = Lesson.Codes(lines, out rest); Lesson l = null; string odd = null; try { l = Lesson.Of(name, rest, faults9 > 0); } catch (Miss x) { if (codes.Count == 0) { faults9++; throw; } odd = x.Message; }
+            if (codes.Count > 0) { var texts = new Dictionary<string, string>(); lock (stocks) foreach (var s in stocks) texts[s.Name] = s.Text; throw new Miss("讲稿里夹着 " + codes.Count + " 段代码，他看不懂，还没有给他看。程序替你跑了：\n" + string.Join("\n", codes.Take(5).Select((c, i) => "  第 " + (i + 1) + " 段 → " + Reckoned10(c, texts))) + "\n整篇重写：只写给人看的话，不要有代码。你写的结论和跑出来的对不上，就以跑出来的为准，把道理重新想清楚" + (odd == null ? "" : "\n" + odd) + (!Finds10(Wished9) || Lesson.Posed(rest) ? "" : "\n" + unposed10)); }
+            if (!posed10 && Finds10(Wished9) && !Lesson.Posed(rest)) { posed10 = true; throw new Miss(unposed10); } if (l.Sums && l.Held == 0 && unsaid9++ < 1) throw new Miss("讲稿里有算式，却一处都没有验过" + (l.Unread.Count > 0 ? "（" + l.Unread[0] + "）" : "") + "。每个结果加一行 验 x=3: 2x+1=7（冒号前写字母的值，后面写要成立的式子），程序替你算，对了才给他看。整篇重写一遍"); int first = 0; if (rest9 != null) { l.Pages.AddRange(rest9); rest9 = null; }
             faults9 = 0; foreach (var x in l.Unread) log.Add("unread", x); log.Add("lesson", l.Name, "pages", l.Pages.Count, "held", l.Held); int k = first, wrong = 0; string lead = null; while (true)
             {
                 var p = l.Pages[k]; bool last = k == l.Pages.Count - 1, asks = p.Ask != null; if (p.Signs.Count > 0) { var signs = new List<Sign>(); var lost = new List<string>(); foreach (var s in p.Signs) try { signs.Add(Sign9(s, Front9(), false)); } catch (Miss x) { log.Add("miss", x.Message); var says = Lost10(s); if (says != null && !p.Words.Contains(says)) lost.Add(says); } p.Words.InsertRange(0, lost); /* there is nothing on the screen to point at: what was to stand there is said on the page instead */ if (signs.Count > 0) Chalk.Show(signs, new[] { Slip.Stands }); else Chalk.Clear(); } else Chalk.Clear();
