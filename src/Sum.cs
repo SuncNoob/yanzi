@@ -74,17 +74,17 @@ namespace Yanzi
         /// <summary>"x=2: x^2-5x+6=0; 2x=4". Null when all of it holds, else what does not, with both sides reckoned.</summary>
         public static string Wrong(string claim)
         {
-            string t = Plain(claim); var vars = new Dictionary<string, double>(); int cut = t.IndexOf(':'); if (cut > 0)
+            bool rough = false; string t = Plain(claim); var vars = new Dictionary<string, double>(); int cut = t.IndexOf(':'); if (cut > 0)
             {
-                foreach (var one in t.Substring(0, cut).Split(',', ';')) { var kv = one.Split('='); if (kv.Length == 2 && kv[0].Trim().Length > 0) try { vars[kv[0].Trim()] = Of(kv[1], vars); } catch (Miss) { } } t = t.Substring(cut + 1);       // words before the colon that give no value are only a heading
+                rough = Regex.IsMatch(t.Substring(0, cut), @"=\s*-?\d*\.\d{3,}\s*(?:[,;]|$)"); /* x=0.4472 stands for 1/√5: what comes out is only as good as that */ foreach (var one in t.Substring(0, cut).Split(',', ';')) { var kv = one.Split('='); if (kv.Length == 2 && kv[0].Trim().Length > 0) try { vars[kv[0].Trim()] = Of(kv[1], vars); } catch (Miss) { } } t = t.Substring(cut + 1);       // words before the colon that give no value are only a heading
             }
-            int held = 0; foreach (var one in t.Split(';')) if (one.Trim().Length > 0)
+            int held = 0; foreach (var one in t.Split(';').SelectMany(x => x.Split(',').All(y => relation.IsMatch(y)) ? x.Split(',') : new[] { x })) if (one.Trim().Length > 0)
                 {
                     var bits = relation.Split(one); if (bits.Length < 3) return "「" + one.Trim() + "」里没有等号，没法验"; try
                     {
                         for (int n = 0; n + 2 < bits.Length; n += 2)
                         {
-                            double a = Of(bits[n], vars), b = Of(bits[n + 2], vars); string r = bits[n + 1]; bool ok = !double.IsNaN(a) && !double.IsNaN(b) && (r == "=" ? Near(a, b, false) || rounded.IsMatch(bits[n + 2]) && Math.Abs(a - b) <= 0.5001 * Math.Pow(10, -rounded.Match(bits[n + 2]).Groups[1].Length) : r == "≈" ? Near(a, b, true) : r == "≠" || r == "!=" ? !Near(a, b, false) : r == "<" ? a < b && !Near(a, b, false) : r == ">" ? a > b && !Near(a, b, false) : r == "≤" || r == "<=" ? a < b || Near(a, b, false) : a > b || Near(a, b, false));
+                            double a = Of(bits[n], vars), b = Of(bits[n + 2], vars); string r = bits[n + 1]; bool ok = !double.IsNaN(a) && !double.IsNaN(b) && (r == "=" ? Near(a, b, false) || (rough || Regex.IsMatch(one, @"\d\.\d{4,}")) && Math.Abs(a - b) <= 0.002 * Math.Max(1, Math.Max(Math.Abs(a), Math.Abs(b))) || rounded.IsMatch(bits[n + 2]) && Math.Abs(a - b) <= 0.5001 * Math.Pow(10, -rounded.Match(bits[n + 2]).Groups[1].Length) : r == "≈" ? Near(a, b, true) : r == "≠" || r == "!=" ? !Near(a, b, false) : r == "<" ? a < b && !Near(a, b, false) : r == ">" ? a > b && !Near(a, b, false) : r == "≤" || r == "<=" ? a < b || Near(a, b, false) : a > b || Near(a, b, false));
                             if (!ok) return "「" + one.Trim() + "」" + (vars.Count > 0 ? "把 " + string.Join("、", vars.Select(x => x.Key + "=" + Short(x.Value))) + " 代进去" : "算出来") + "不成立：左边是 " + Short(a) + "，右边是 " + Short(b); held++;
                         }
                     }
@@ -98,7 +98,7 @@ namespace Yanzi
         /// <summary>1 when the answer is right, 0 when it is not, -1 when that cannot be told by reckoning.</summary>
         public static int Right(string said, string wanted)
         {
-            Func<string, string> bare = x => { x = x.Replace("$", "").Trim(); for (int n = 0; n < 3; n++) x = fluff.Replace(x, ""); return unit.Replace(x, ""); }; string a = bare(said), b = bare(wanted); if (a.Length == 0) return -1; if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return 1; double u, v; var none = new Dictionary<string, double>(); bool sum = Try(b, none, out v); if (sum) return Try(a, none, out u) ? Near(u, v, false) || Regex.IsMatch(a, @"\.\d{2}") && Near(u, v, true) ? 1 : 0 : -1;
+            Func<string, string> bare = x => { x = x.Replace("$", "").Replace("^{\\circ}", "°").Replace("^\\circ", "°").Replace("\\%", "%").Trim(); for (int n = 0; n < 3; n++) x = fluff.Replace(x, ""); return unit.Replace(x, ""); }; string a = bare(said), b = bare(wanted); if (a.Length == 0) return -1; if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return 1; double u, v; var none = new Dictionary<string, double>(); foreach (var mark in new[] { "°", "%" }) if (a.EndsWith(mark, StringComparison.Ordinal) != b.EndsWith(mark, StringComparison.Ordinal) && Try(a.Replace(mark, ""), none, out u) && Try(b.Replace(mark, ""), none, out v) && Near(u, v, false)) return 1; /* 60 and 60°, 25 and 25% */ bool sum = Try(b, none, out v); if (sum) return Try(a, none, out u) ? Near(u, v, false) || Regex.IsMatch(a, @"\.\d{2}") && Near(u, v, true) ? 1 : 0 : -1;
             Func<string, string[]> parts = x => Regex.Split(x.Trim('{', '}'), "[,，、;；或和]|以及").Where(p => p.Trim().Length > 0).Select(bare).ToArray(); var many = parts(b); if (!Regex.IsMatch(b, "^[（(]") && many.Length > 1 && many.All(x => Try(x, none, out v))) { var his = parts(a); if (!his.All(x => Try(x, none, out u))) return -1; var w = many.Select(x => Of(x)).OrderBy(x => x).ToArray(); var h = his.Select(x => Of(x)).OrderBy(x => x).ToArray(); return w.Length == h.Length && w.Zip(h, (x, y) => Near(x, y, false)).All(x => x) ? 1 : 0; }
             if (Same(a, b)) return 1; return -1;
         }

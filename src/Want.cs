@@ -40,6 +40,10 @@ namespace Yanzi
         /// <summary>To be looked for on the web, and no steps are given: that has to be thought about, whatever the first line of the model says.</summary>
         internal static bool Webs11(string wish) { return Sees11(wish) && !steps11.IsMatch(wish); }
 
+        static readonly Regex paths11 = new Regex(@"(?:[A-Za-z]:\\|\\\\)[^\s，。；]+", RegexOptions.IgnoreCase), machine11 = new Regex(@"[我他她](?:的|们)|(?:这|本)[台个]|刚才|上面|下面|放|播|开(?:启|关|着)|关(?:掉|闭|上)|登录|计算器|\d\s*(?:乘|除|加|减|[-+*/×÷])");
+        /// <summary>A plain question about the world, whatever is to be done with what comes out: looked up quietly at once, and no program is opened on the way.</summary>
+        internal static bool World11(string wish) { if ((wish ?? "").IndexOf("://", StringComparison.Ordinal) >= 0) return false; string w = paths11.Replace(wish ?? "", " "); return (fact11.IsMatch(w) || number11.IsMatch(w)) && !own11.IsMatch(w) && !local11.IsMatch(w) && !steps11.IsMatch(w) && !machine11.IsMatch(w); }
+
         const string stem11 = @"^(?:(?:请|麻烦你?|你|帮我|给我|替我|我想要?|想要?|我要|再|上网|网上)*(?<v>找找看?|搜搜看?|查查|看看|找一?下|搜一?下|查一?下|推荐一?下|找|搜索?|查|买|推荐|挑|选|来|看))?(?:点儿?|些|(?:[一二两三四五几]|\d{1,2})?[个款部副双条张份本台件只])?(?:(?:好看|好用|好听|便宜|合适|不错|有意思|耐用|漂亮|好)的?)*", tail11 = @"(?:看看|推荐|吧|呗|呢|吗|一下)*[。！!？?\s]*$";
         static readonly Regex budget11 = new Regex(@"[，,、\s]*(?:预算)?\s*(?:[一二两三四五六七八九十百千万\d]+\s*(?:块钱?|元)?\s*(?:以内|以下|左右|上下|之内)|(?:便宜|实惠)(?:点儿?|一点)?的?)[，,\s]*"),
             fitted11 = new Regex(stem11 + "(?<n>手机壳|手机套|保护壳|保护套|钢化膜|手机膜|贴膜)" + tail11), typed11 = new Regex(stem11 + "(?<n>表带|墨盒|硒鼓|滤芯|雨刮器?)" + tail11), empty11 = new Regex(stem11 + "(?<n>资料|材料|东西|文章|图片|视频|信息|内容|网站|教程)" + tail11), film11 = new Regex(stem11 + "(?<n>电影|片子|剧|电视剧|综艺|动漫)" + tail11), ears11 = new Regex(stem11 + "(?<n>(?:蓝牙)?耳机)" + tail11);

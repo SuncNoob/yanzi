@@ -45,4 +45,20 @@ Say 'a dark page with a bright picture' ($null -eq (Lid { param($g) $g.Clear([Dr
 Say 'a white column below a header' ($null -eq (Lid { param($g) $g.Clear([Drawing.Color]::FromArgb(204, 204, 204)); $g.FillRectangle([Drawing.Brushes]::White, 160, 90, 960, 550) })) ''
 Say 'a white column on grey' ($null -eq (Lid { param($g) $g.Clear([Drawing.Color]::FromArgb(204, 204, 204)); $g.FillRectangle([Drawing.Brushes]::White, 160, 0, 960, 640) })) ''
 Say 'a grey page with many cards' ($null -eq (Lid { param($g) $g.Clear([Drawing.Color]::FromArgb(200, 200, 200)); foreach ($i in 0..7) { $g.FillRectangle([Drawing.Brushes]::White, 60 + 300 * ($i % 4), 40 + 300 * [Math]::Floor($i / 4), 260, 260) } })) ''
+# ---- what the first runs with real models have taught ----
+foreach ($w in '东京塔有多少米高', '美元汇率', '2025 年诺贝尔物理学奖给了谁') { Say "a question about the world: $w" (Ask $pilot 'World11' @($w)) '' }
+foreach ($w in '搜一下露营灯', '把桌面上的图片找出来', '打开记事本写一句话', '这个表里一共多少钱') { Say "no such question: $w" (-not (Ask $pilot 'World11' @($w))) '' }
+foreach ($c in @(@('番茄炒蛋的做法 - 下厨房 - Google Chrome', '番茄炒蛋的做法 - 下厨房'), @('没有浏览器名字的标题', '没有浏览器名字的标题'))) { $got = Ask $pilot 'Named11' @($c[0]); Say "name of a page: $($c[1])" ($got -eq $c[1]) $got }
+$got = Ask $pilot 'Bare11' @("就是这篇${n}- 看全部结果：https://a.com/s${n}- 第二条"); Say 'lines of the program itself are not checked' ($got -eq "就是这篇${n}- 第二条") $got
+foreach ($t in '你似乎来到了没有知识存在的荒原', '“/”应用程序中的服务器错误。 输入字符串的格式不正确。', '抱歉，您访问的页面不存在', 'HTTP 404') { Say "nothing there: $t" (Ask $vet 'Gone' @($t)) '' }
+Say 'an article that speaks of 404' (-not (Ask $vet 'Gone' @($long + $long + $long + '页面不存在时会显示 404 页面'))) ''
+$engine = $pilot.GetField('engine11', $any).GetValue($null); $results = $pilot.GetField('results11', $any).GetValue($null)
+foreach ($u in 'https://cn.bing.com/search?q=a', 'https://www.baidu.com/s?wd=a', 'https://www.google.com/search?q=a', 'https://www.so.com/s?q=a') { Say "only results: $u" $engine.IsMatch($u) '' }
+foreach ($u in 'https://cn.bing.com/images/search?q=a', 'https://search.smzdm.com/?s=a', 'https://baike.baidu.com/item/a', 'https://www.bilibili.com/video/BV1') { Say "more than results: $u" (-not $engine.IsMatch($u)) '' }
+Say 'he wants the results themselves' ($results.IsMatch('百度一下露营灯') -and $results.IsMatch('打开必应搜露营灯') -and -not $results.IsMatch('搜一下露营灯')) ''
+foreach ($w in '看看全部结果', '去百度搜露营灯', '打开百度，搜一下露营灯', '我想看看搜出来都有哪些') { Say "results are wanted: $w" $results.IsMatch($w) '' }
+foreach ($w in '找一篇百度百科讲光合作用的', '推荐个耳机', '上百度网盘找文件') { Say "no results wanted: $w" (-not $results.IsMatch($w)) '' }
+foreach ($c in @(@('https://search.bilibili.com/all?keyword=Excel 数据透视表 教程&order=click', 'https://search.bilibili.com/all?keyword=Excel%20数据透视表%20教程&order=click'), @('https://a.com/x?id=3 里的价格', 'https://a.com/x?id=3 里的价格'), @('https://s.com/?c=home&s=露营灯 户外', 'https://s.com/?c=home&s=露营灯%20户外'), @('https://a.com/b', 'https://a.com/b'))) { $got = Ask $pilot 'Spaced11' @($c[0]); Say "blanks in a search: $($c[1])" ($got -eq $c[1]) $got }
+$tex = '题目 设 \(m\) 为正整数，数列 \(a_1,a_2\) 是公差不为 0 的等差数列，若删去两项。'; foreach ($c in @(@('设 \(m\) 为正整数', '是公差不为 0 的等差数列'), @('若删去两项', '若删去两项'))) { $got = Ask $vet 'Bald' @($tex, $c[0]); Say "plain words near a formula: $($c[1])" ($got -eq $c[1]) $got }
+$wall = $pilot.GetField('wall11', $any).GetValue($null); foreach ($c in @(@('访问异常页面 - Google Chrome', $true), @('百度安全验证 - 个人 - Microsoft Edge', $true), @('怎么解决访问异常 - 知乎 - Google Chrome', $false))) { Say "a page that only wants proof: $($c[0])" ($wall.IsMatch($c[0]) -eq $c[1]) '' }
 if ($script:bad) { "$($script:bad) wrong" } else { 'all well' }
