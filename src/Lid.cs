@@ -33,6 +33,8 @@ namespace Yanzi
                 if (n > best) { best = n; x0 = l; y0 = t; x1 = r; y1 = u; }
             }
             var box = Rectangle.FromLTRB(x0 * c, y0 * c, (x1 + 1) * c, (y1 + 1) * c); double part = box.Width * (double)box.Height / (s.W * (double)s.H); if (box.Width < s.W / 9 || box.Height < s.H / 9 || part < 0.02 || part > 0.8 || all - best > w * h * 0.12) return null;       // a grey page with white cards has many bright places, a dimmed one has the one that lies on top
+            if (box.Bottom >= s.H - 2 * c && box.Height > s.H * 0.6) return null;       // a column or a sheet of paper runs off the page, a box stands free
+            int lit = 0; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { if (bright[y * w + x] || x >= x0 - 1 && x <= x1 + 1 && y >= y0 - 1 && y <= y1 + 1) continue; bool any = false; for (int b = 1; b < c && !any; b += 2) for (int a = 1; a < c && !any; a += 2) any = Most(s.Px[(y * c + b) * s.W + x * c + a]) > dim + 60; if (any) lit++; } if (lit * 100 > w * h) return null;       // under a dimmed page the letters are dim as well, on a dark one they are light
             int mid = box.X + box.Width / 2; if (mid < s.W * 0.2 || mid > s.W * 0.8) return null; var f = new Found { Dim = dim, Box = box }; double scale = Math.Max(1, s.W / 1280.0); f.Crosses = Crosses(s, box, scale).Select(p => new Point(p.X + s.At.X, p.Y + s.At.Y)).ToList(); f.Box.Offset(s.At.Location); return f;
         }
 

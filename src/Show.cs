@@ -149,7 +149,7 @@ end
         static readonly Regex lessons9 = new Regex(@"^(?:lesson|讲题|讲解)\s*[：:]?\s*(?<w>.*)$", RegexOptions.IgnoreCase), on9 = new Regex(@"^(?:下一步|继续|接着讲?|往下讲?|懂了|明白了?|嗯+|好的?|ok|知道了|会了|next)[。.!！~]*$", RegexOptions.IgnoreCase), back9 = new Regex("^(?:上一步|退回去?|回去|前一步|再看一遍上一步)[。.!！~]*$"), wonders9 = new Regex(@"为什么|为啥|怎么|什么意思|哪来|不懂|没懂|不会|不明白|没明白|看不懂|讲讲|解释|[?？]$|吗$|呢$"); List<Lesson.Page> rest9; int unsaid9, faults9;
 
         const string unposed10 = "他没见过这道题，还没有给他看：第 1 步要把原题写全，标题写 题目，已知什么、问什么、有选项的把选项都写上，末尾写出处（哪年哪张卷子，自己出的就写自己出的）。整篇重写一遍"; bool posed10, unshown10;
-        static readonly Regex finds10 = new Regex("(?:找|搜|查|挑|选|出|来|整|弄)(?:[一二两三几]|个|些|点)?[道个套]?[^，。！？：:这那]{0,14}题(?!.{0,3}[：:])|讲(?:解|讲)?[一两几][道个][^，。！？：:这那]{0,14}题(?!.{0,3}[：:])");
+        static readonly Regex finds10 = new Regex("(?:找|搜|查|挑|选|出|来|整(?!理)|弄)(?:[一二两三几]|个|些|点)?[道个套]?[^，。！？：:这那]{0,14}(?<![问标主话专课议])题(?!.{0,3}[：:])|讲(?:解|讲)?[一两几][道个][^，。！？：:这那]{0,14}(?<![问标主话专课议])题(?!.{0,3}[：:])");
         /// <summary>Whether the problem is still to be found or made up. Then he does not know it.</summary>
         internal static bool Finds10(string wish) { return finds10.IsMatch(wish ?? ""); }
         static string Reckoned10(string code, Dictionary<string, string> texts) { try { string s = Script.Run(code, texts, 3000).Trim(); return s.Length == 0 ? "什么都没有算出来" : Yanzi.Scene.Cut(s.Replace("\r", "").Replace("\n", " ⏎ "), 400); } catch (Miss x) { return "跑不了：" + Yanzi.Scene.Cut(x.Message, 120); } }

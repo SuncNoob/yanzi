@@ -13,7 +13,7 @@ namespace Yanzi
         internal static bool Web(Win w) { return browsers.Contains(w.App); }
 
         /// <summary>The window under a bubble of the browser, such as "translate this page?". The bubble has no page of its own, and waiting for one to load in it took 18 s.</summary>
-        Win Beneath(Win front)
+        internal Win Beneath(Win front)
         {
             IntPtr owner = Web(front) ? Native.GetWindow(front.Handle, 4) : IntPtr.Zero; if (owner == IntPtr.Zero || !Windows.Shown(owner)) return front;
             var under = Windows.Describe(owner); return Web(under) && reader.Page(front.Handle) < 0 ? under : front;

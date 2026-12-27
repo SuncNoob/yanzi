@@ -138,7 +138,7 @@ namespace Yanzi
         {
             carried8 = true; Earlier = null; var was = j.Pilot; if (was != null)
             {
-                Earlier = was.Earlier; before8 = was.before8; Behind = null; Stock[] all; lock (was.stocks) all = was.stocks.ToArray(); Bring8(all, was.Changes); lock (was.stocks) used9.UnionWith(was.used9); asked9.AddRange(was.asked9); facts9.AddRange(was.facts9.Except(facts9)); past.AddRange(was.past); said8.AddRange(was.said8); draft9 = was.draft9; due9 = was.due9; dueto9 = was.dueto9; mused9 = was.mused9; former9 = was.first9; screen9 = was.screen9;
+                Earlier = was.Earlier; before8 = was.before8; Behind = null; Stock[] all; lock (was.stocks) all = was.stocks.ToArray(); Bring8(all, was.Changes); lock (was.stocks) used9.UnionWith(was.used9); asked9.AddRange(was.asked9); facts9.AddRange(was.facts9.Except(facts9)); past.AddRange(was.past); said8.AddRange(was.said8); draft9 = was.draft9; due9 = was.due9; dueto9 = was.dueto9; mused9 = was.mused9; former9 = was.first9; screen9 = was.screen9; foreach (var h in was.shown11) if (Native.IsWindowVisible(h)) shown11.Add(h); foreach (var x in was.offered11) if (Native.IsWindowVisible(x.Value)) offered11[x.Key] = x.Value; if (shown11.Count > 0) posed10 = was.posed10; asked11 = was.asked11; old11 = new HashSet<Stock>(was.old11);
                 foreach (var x in was.put9) put9[x.Key] = x.Value; foreach (var x in was.laid9) laid9[x.Key] = x.Value; body.Inherit(was.body); string late = was.Unheard(); if (late != null) said8.Add(late);
             }
             else { body.Follows8 = true; past.AddRange(j.Did); said8.AddRange(j.Words); if (j.Files.Count > 0) facts9.Add("上次已经存下的文件：" + string.Join("、", j.Files.Take(12))); }

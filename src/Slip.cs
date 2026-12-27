@@ -20,7 +20,7 @@ namespace Yanzi
     sealed class Slip : Layer
     {
         public enum Part { Head, Point, Plain, Quote, Mark, Files, Choices, Next, Foot, Line, Picture, Link }
-        sealed class Piece { public Part Kind; public string Text = ""; public string[] Several = new string[0]; public Bitmap Image; public List<string> Links = new List<string>(); public string Copied { get { return Text + string.Concat(Links.Select(u => (Text.Length > 0 ? " " : "") + u)); } } }
+        sealed class Piece { public Part Kind; public string Text = ""; public string[] Several = new string[0]; public Bitmap Image; public List<string> Links = new List<string>(); public string Raw; public string Copied { get { return Raw ?? Text + string.Concat(Links.Select(u => (Text.Length > 0 ? " " : "") + u)); } } }
         sealed class Spot { public Rectangle At; public string Text = ""; public Part Kind; public int Number; public string File; }
 
         static readonly Color grey = Color.FromArgb(118, 118, 128), faint = Color.FromArgb(245, 245, 247), hair = Color.FromArgb(224, 224, 229), blue = Color.FromArgb(29, 79, 227);
@@ -58,13 +58,14 @@ namespace Yanzi
         public void Tell(string line)
         {
             string t = line.Trim(); if (t.Length == 0) { loose = true; return; } var q = quoted.Match(t); if (q.Success) { string w = q.Groups[1].Value.Trim(); var before = pieces.LastOrDefault(); if (before != null && before.Kind == Part.Quote && !loose) before.Text += "\n" + w; else if (w.Length > 0) Add(Part.Quote, w); loose = false; return; }
-            var links = new List<string>(); t = Parted(t, links); loose = false; if (pieces.All(p => p.Kind != Part.Head)) Add(Part.Head, t.TrimEnd('：', ':')); else { var m = point.Match(t); if (m.Success) Add(Part.Point, m.Groups["t"].Value, m.Groups["n"].Value); else Add(Part.Plain, Regex.IsMatch(t, @"^[-*•·]\s*$") ? "" : t); } pieces[pieces.Count - 1].Links = links;
+            var links = new List<string>(); string raw = t; t = Parted(t, links); loose = false; if (pieces.All(p => p.Kind != Part.Head)) Add(Part.Head, t.TrimEnd('：', ':')); else { var m = point.Match(t); if (m.Success) Add(Part.Point, m.Groups["t"].Value, m.Groups["n"].Value); else Add(Part.Plain, Regex.IsMatch(t, @"^[-*•·]\s*$") ? "" : t); } pieces[pieces.Count - 1].Links = links; if (links.Count > 0) { var m = point.Match(raw); pieces[pieces.Count - 1].Raw = m.Success && pieces[pieces.Count - 1].Kind == Part.Point ? m.Groups["t"].Value : raw; }
         }
-        static readonly Regex link = new Regex(@"(?:\[(?<n>[^\]\n]{1,120})\]\()?(?<u>https?://[^\s，。；、！（）「」《》【】)\]>""“”]+)\)?", RegexOptions.IgnoreCase);
+        const string url9 = @"https?://[A-Za-z0-9.\-:@%]+(?:[/?#](?:\([^\s()]*\)|[^\s，。；、！？：…（）「」《》【】()\]>""“”`|])*)?"; static readonly Regex link = new Regex(@"\[(?<n>[^\]\n]{1,120})\]\((?<u>" + url9 + @")\)|(?<u>" + url9 + ")", RegexOptions.IgnoreCase),
+            command = new Regex(@"(?:^|[\s`（(：:])(?:curl|wget|irm|iwr|(?:pip3?|python3?|py|npm|npx|pnpm|yarn|git|conda|docker|winget|choco|scoop|ssh|cargo|apt|sudo|powershell|cmd|setx?|export|[A-Z][a-z]+-[A-Z]\w+|[\w.-]+\.exe)\s+[\x21-\x7e]+)[\s=][^\u4e00-\u9fff]*https?://|(?:^|\s)(?:set|export)\s+\w+=https?://");       // a line to be typed somewhere is left as it is
         /// <summary>A line without the addresses in it. They are no reading matter: each becomes something that can be pressed, below the words it belongs to. An address in the middle of a sentence leaves its name behind.</summary>
         internal static string Parted(string t, List<string> links)
         {
-            t = link.Replace(t, m => { string u = m.Groups["u"].Value.TrimEnd('.', ',', ';', ':', '!', '?', '\''); if (links.Count < 6 && !links.Contains(u)) links.Add(u); if (m.Groups["n"].Success) return m.Groups["n"].Value; string after = t.Substring(m.Index + m.Length); return Regex.Replace(after.Split(new[] { "http" }, StringSplitOptions.None)[0], @"[\W\d_]+", "").Length >= 2 ? Host(u) : ""; });
+            if (command.IsMatch(t)) return t; t = link.Replace(t, m => { if (m.Index + m.Length < t.Length && t[m.Index + m.Length] == '…') return m.Value; /* cut short, and leads nowhere */ string u = m.Groups["u"].Value.TrimEnd('.', ',', ';', ':', '!', '?', '\''); if (links.Count < 6 && !links.Contains(u)) links.Add(u); if (m.Groups["n"].Success) return m.Groups["n"].Value; string after = t.Substring(m.Index + m.Length); return Regex.Replace(after.Split(new[] { "http" }, StringSplitOptions.None)[0], @"[\W\d_]+", "").Length >= 2 ? Host(u) : ""; });
             return links.Count == 0 ? t : Regex.Replace(Regex.Replace(t, @"[（(]\s*[）)]", ""), @"[\s：:，,、；;—–→|]+$", "").Trim();
         }
         static string Host(string url) { Uri u; return Uri.TryCreate(url, UriKind.Absolute, out u) ? Regex.Replace(u.Host, @"^www\.", "") : url; }

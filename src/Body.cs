@@ -23,7 +23,7 @@ namespace Yanzi
 
     class Miss : Exception { public bool Made; public Miss(string m) : base(m) { } }       // Made: held back because it looks made up
     /// <summary>A search that brought nothing that fits. What: the words.</summary>
-    sealed class Barren : Miss { public readonly string What; public Barren(string what, string m) : base(m) { What = what; } }
+    sealed class Barren : Miss { public readonly string What; public bool Late; public Barren(string what, string m) : base(m) { What = what; } }
 
     enum Risk { None, Ask, Never }
 
