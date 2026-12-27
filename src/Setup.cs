@@ -14,12 +14,12 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("燕子")]
 [assembly: AssemblyProduct("燕子 yanzi")]
-[assembly: AssemblyVersion(Yanzi.About.Version + ".0.0")]
-[assembly: AssemblyFileVersion(Yanzi.About.Version + ".0.0")]
+[assembly: AssemblyVersion(Yanzi.About.Version + ".0")]
+[assembly: AssemblyFileVersion(Yanzi.About.Version + ".0")]
 
 namespace Yanzi
 {
-    static class About { public const string Version = "1.3"; }
+    static class About { public const string Version = "1.3.1"; }
 
     /// <summary>Tries a gateway the way the work will use it: words for the large model, a picture for the fast one. What is wrong is said in words somebody can act on.</summary>
     static class Trial

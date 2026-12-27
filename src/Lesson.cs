@@ -36,7 +36,7 @@ namespace Yanzi
         /// <summary>Whether the first page says what is asked. Who has a problem looked up for him has never seen it.</summary>
         public static bool Posed(IEnumerable<string> lines) { string s = string.Join("\n", lines.Select(x => x.Trim()).SkipWhile(x => x.Length == 0 || x[0] == '#').TakeWhile(x => !x.StartsWith("#", StringComparison.Ordinal)).Where(x => !claimed.IsMatch(x))); return s.Length > 14 && posed.IsMatch(s); }
         /// <summary>「5*2+10*10=108: 5*2+10*10」 and 「总和=108: 1+3+3」: the equal sign stands before the colon. What is meant is plain.</summary>
-        static readonly Regex shaped11 = new Regex(@"\\triangle|\\angle|\\odot|△|∠|⊙|三角形|四边形|多边形|正方形|长方形|梯形|菱形|圆[心周弧OＯ]|几何");
+        static readonly Regex shaped11 = new Regex(@"\\triangle|\\angle|\\odot|△|∠|⊙|三角形|四边形|多边形|正方形|长方形|梯形|菱形|矩形|扇形|[五六]边形|圆[心周弧OＯ]|圆\s*\$?\s*[OＯ]|(?<![正余])弦|半径|\\perp|⊥|垂[直足]|几何");
         /// <summary>A formula with a hole in it where something was still to be put.</summary>
         internal static readonly Regex blank11 = new Regex(@"\\(?:[dt]?frac|sqrt)\{\s*\}|\\[dt]?frac\{(?:[^{}]|\{[^{}]*\})*\}\{\s*\}|/\s*(?:\.{3}|…)\s*\}|(?<!brace)\{\s*(?:\.{3}|…)\s*\}");
         static string Meant(string claim)

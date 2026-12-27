@@ -25,7 +25,7 @@ namespace Yanzi
         static readonly Regex shut = new Regex(@"还剩\s*\d+\s*页(?:未读|可)|试读(?:已?结束|到此)|(?:付费|购买|充值|开通(?:VIP|会员))后?(?:即可|才能|可以?)?(?:继续)?(?:查看|阅读|解锁|下载)(?:全文|完整|剩余|全部|本)|剩余\s*\d+\s*%?[^。\n]{0,8}(?:付费|未读|解锁)|此处为(?:付费|会员)内容|(?:\d\s*张?|下载[^，。\n]{0,4}|所需|兑换)(?:下载券|文库券|学贝)|(?:下载券|文库券|学贝)\s*(?:下载|兑换|[:：]?\s*\d)|加入资料篮", RegexOptions.IgnoreCase),
             files = new Regex(@"资料编号|文档(?:格式|大小|页数)|下载(?:所需|需要|本文|文档|该资源|该资料)|所需(?:积分|点数|金币|下载币|学点)", RegexOptions.IgnoreCase), surely = new Regex(@"资料编号|文档(?:格式|大小|页数)\s*[:：]|所需(?:积分|点数|金币|下载币|学点)", RegexOptions.IgnoreCase), sheets = new Regex(@"上传者|上传人|页数\s*[:：]?\s*\d|收藏.{0,6}下载|下载.{0,6}收藏"),       // the page of a file, for certain and most likely
             till = new Regex(@"\d+\s*(?:积分|金币|下载币|学点)|(?:积分|金币|下载币|学点)\s*[:：]?\s*\d+|[¥￥]\s*\d|\d\s*元\s*(?:下载|购买)|付费下载|购买(?:本|该)(?:资料|文档|套)", RegexOptions.IgnoreCase), club = new Regex(@"VIP|会员|充值", RegexOptions.IgnoreCase),       // what it costs, and that it may cost something
-            gone = new Regex(@"页面(?:不存在|找不到了?|已(?:被)?删除|走丢)|404\s*(?:Not Found|错误|页面)|(?:内容|文章|视频|帖子|商品|页面)(?:已|已经)(?:被)?(?:下架|删除|失效)|Page not found|没有知识存在的荒原|输入字符串的格式不正确|应用程序中的服务器错误|(?:访问|查看|请求|查找)的(?:页面|内容|资源|网页)(?:可能)?(?:不存在|已被删除|找不到)|HTTP\s*(?:Status|错误|Error)?\s*(?:404|50[0234])", RegexOptions.IgnoreCase),
+            gone = new Regex(@"页面(?:不存在|找不到了?|已(?:被)?删除|走丢)|404\s*(?:Not Found|错误|页面)|(?:内容|文章|视频|帖子|商品|页面)(?:已|已经)(?:被)?(?:下架|删除|失效)|Page not found|没有知识存在的荒原|应用程序中的服务器错误|(?:访问|查看|请求|查找)的(?:页面|内容|资源|网页)(?:可能)?(?:不存在|已被删除|找不到)|HTTP\s*(?:Status|错误|Error)?\s*404", RegexOptions.IgnoreCase), broke = new Regex(@"HTTP\s*(?:Status|错误|Error)?\s*50[0234]", RegexOptions.IgnoreCase),       // broke: a server that fell over; an article about such an error is longer
             guarded = new Regex("安全验证|人机验证|访问(?:异常|过于频繁|受限)|请(?:完成|通过)验证|verify you are (?:a )?human|enable JavaScript and cookies", RegexOptions.IgnoreCase),
             member = new Regex(@"(?:登录|注册|关注)(?:后|即可|才能)(?:可|即可|才能)?(?:继续)?(?:查看|阅读|浏览|解锁)(?!(?:更多|全部|完整|剩余)?(?:精彩|热门)?(?:评论|回复|留言|弹幕))(?:全文|更多|完整|剩余|全部)?|(?:sign in|log in|subscribe) to (?:continue|read)", RegexOptions.IgnoreCase);
 
@@ -33,13 +33,13 @@ namespace Yanzi
         static string Body9(string text) { int cut = (text ?? "").IndexOf(Body.linked9, StringComparison.Ordinal); return cut < 0 ? text ?? "" : text.Substring(0, cut); }
 
         /// <summary>The page says of itself that there is nothing.</summary>
-        internal static bool Gone(string text) { string t = Body9(text); return Regex.Replace(t, @"\s+", "").Length < 1500 && gone.IsMatch(t); }
+        internal static bool Gone(string text) { string t = Body9(text); int n = Regex.Replace(t, @"\s+", "").Length; return n < 1500 && gone.IsMatch(t) || n < 400 && broke.IsMatch(t); }
 
         public const string Empty = "那一页上几乎没有内容";
         /// <summary>What is wrong with a page, in words for the model. Null when nothing is.</summary>
         public static string Flaw(string text, string beside = null)
         {
-            string t = Body9(text); int n = Regex.Replace(t, @"\s+", "").Length; if (n < 1500 && guarded.IsMatch(t)) return "那个网站要先过一道验证"; if (n < 1500 && gone.IsMatch(t)) return "那一页已经没有了"; string all = beside == null ? t : t + "\n" + beside; if (shut.IsMatch(all)) return "要付费或下载才看得全"; if (files.IsMatch(all) && till.IsMatch(all) || surely.IsMatch(all) && club.IsMatch(all) || sheets.IsMatch(all) && till.IsMatch(all)) return "是卖资料的页面，要付费或下载才看得全"; if (n < 1500 && member.IsMatch(t)) return "要登录才看得全"; if (n < 120) return Empty; return null;
+            string t = Body9(text); int n = Regex.Replace(t, @"\s+", "").Length; if (n < 1500 && guarded.IsMatch(t)) return "那个网站要先过一道验证"; if (n < 1500 && gone.IsMatch(t) || n < 400 && broke.IsMatch(t)) return "那一页已经没有了"; string all = beside == null ? t : t + "\n" + beside; if (shut.IsMatch(all)) return "要付费或下载才看得全"; if (files.IsMatch(all) && till.IsMatch(all) || surely.IsMatch(all) && club.IsMatch(all) || sheets.IsMatch(all) && till.IsMatch(all)) return "是卖资料的页面，要付费或下载才看得全"; if (n < 1500 && member.IsMatch(t)) return "要登录才看得全"; if (n < 120) return Empty; return null;
         }
 
         static bool Bare(char c) { return char.IsLetterOrDigit(c); }
@@ -66,7 +66,7 @@ namespace Yanzi
         /// <summary>Words that a browser really writes on the page: a formula in TeX stands there as something else, so the longest plain piece near it is looked for instead.</summary>
         internal static string Bald(string text, string words)
         {
-            if (words == null || !Regex.IsMatch(words, @"\\[(\[]|\\\)|\$")) return words; int at = text.IndexOf(words, StringComparison.Ordinal); if (at < 0) return words; string near = tex11.Replace(text.Substring(at, Math.Min(400, text.Length - at)), "\n"); var best = Regex.Split(near, @"[\n，。；：,;:（）()]+").Select(x => x.Trim()).Where(x => x.Length >= 5 && x.IndexOf('\\') < 0 && x.IndexOf('$') < 0).Take(6).OrderByDescending(x => x.Length).FirstOrDefault(); return best ?? words;
+            if (words == null || !Regex.IsMatch(words, @"\\[(\[]|\\\)|\$")) return words; int at = text.IndexOf(words, StringComparison.Ordinal); if (at < 0) return words; string near = tex11.Replace(text.Substring(at, Math.Min(400, text.Length - at)), "\n"); var best = Regex.Split(near, @"[\n，。；：,;:（）()]+").Select(x => x.Trim()).Where(x => x.Length >= 5 && x.IndexOf('\\') < 0 && x.IndexOf('$') < 0).Take(6).Where(x => text.IndexOf(x, StringComparison.Ordinal) >= at /* the browser goes to the first place where it stands */).OrderByDescending(x => x.Length).FirstOrDefault(); return best ?? words;
         }
 
         /// <summary>The address of a page together with the words it is to open at. Browsers of the Chrome family scroll to them and lay colour under them.</summary>
