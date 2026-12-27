@@ -12,12 +12,12 @@ using System.Threading.Tasks;
 namespace Yanzi
 {
     /// <summary>
-    /// Looks something up on the open web without a window: what three search engines find, and what the best of those pages say, all at the same time. A person needs a minute for that and a browser that is being
+    /// Looks something up on the open web without a window, for what the program wants to know itself and to choose what is worth being shown: what three search engines find, and what the best of those pages say, all at the same time. A person needs a minute for that and a browser that is being
     /// driven half a minute, this takes about three seconds. Sends nothing but the words that are looked for, keeps no cookies, and passes over every site that does not want to be read this way.
     /// </summary>
     static class Look
     {
-        public sealed class Page { public string Title = "", Url = "", Said = "", Text = ""; public string Host { get { Uri u; return Uri.TryCreate(Url, UriKind.Absolute, out u) ? Regex.Replace(u.Host, "^www\\.", "") : ""; } } }
+        public sealed class Page { public string Title = "", Url = "", Said = "", Text = "", Flaw;       /* Flaw: why it is not to be shown to anybody, or null */ public string Host { get { Uri u; return Uri.TryCreate(Url, UriKind.Absolute, out u) ? Regex.Replace(u.Host, "^www\\.", "") : ""; } } }
 
         static readonly Lazy<HttpClient> http = new Lazy<HttpClient>(() =>
         {
@@ -91,6 +91,10 @@ namespace Yanzi
             } return best;
         }
 
+        static readonly Regex button = new Regex(@"(?is)<button\b[^>]*>(?<t>.{0,300}?)</button\s*>|<(?<k>a|div|span)\b[^>]*\bclass\s*=\s*[""'][^""']*\b(?:btn|button)[^""']*[""'][^>]*>(?<t>.{0,300}?)</\k<k>\s*>");
+        /// <summary>What is written on the buttons of a page. It is no part of what the page says, but it tells what the page is after.</summary>
+        static string Buttons(string html) { return string.Join("\n", button.Matches(html).Cast<Match>().Select(m => Bare(m.Groups["t"].Value)).Where(x => x.Length > 1 && x.Length < 15).Distinct().Take(80)); }
+
         /// <summary>The words of a page, without what stands around them.</summary>
         public static string Words(string html)
         {
@@ -109,13 +113,14 @@ namespace Yanzi
 
         static readonly Regex bing = new Regex(@"<li class=""b_algo""", RegexOptions.IgnoreCase), so = new Regex(@"<li[^>]{0,300}class=""res-list""", RegexOptions.IgnoreCase), sogou = new Regex(@"<h3\b", RegexOptions.IgnoreCase), door = new Regex(@"(?is)<a\b(?<a>[^>]*)\bhref=""(?<u>[^""]+)""(?<b>[^>]*)>(?<t>.{0,2500}?)</a>"), ad = new Regex(@"广告|推广|/s\?q=|e\.so\.com|bing\.com/aclick|bill_cpc", RegexOptions.IgnoreCase);
 
+        static readonly Regex paid = new Regex(@">\s*(?:广告|推广)\s*<");       // so marked by the search engine
         /// <summary>The page of results is cut where each of them begins; then only its own piece is looked at.</summary>
         static List<Page> Found(string html, Regex form)
         {
             var o = new List<Page>(); if (html == null) return o; var at = form.Matches(html).Cast<Match>().Select(m => m.Index).ToList(); for (int i = 0; i < at.Count && o.Count < 30; i++)
             {
                 string x = html.Substring(at[i], Math.Min(12000, (i + 1 < at.Count ? at[i + 1] : html.Length) - at[i])); int h = x.IndexOf("<h2", StringComparison.OrdinalIgnoreCase); if (h < 0) h = x.IndexOf("<h3", StringComparison.OrdinalIgnoreCase); if (h < 0) continue; var m = door.Match(x, h); if (!m.Success) continue; string rest = x.Substring(m.Index + m.Length); foreach (var end in new[] { "</ol>", "<script" }) { int cut = rest.IndexOf(end, StringComparison.OrdinalIgnoreCase); if (cut >= 0) rest = rest.Substring(0, cut); }
-                string u = WebUtility.HtmlDecode(m.Groups["u"].Value), real = Regex.Match(m.Groups["a"].Value + " " + m.Groups["b"].Value, @"data-(?:mdurl|url)=""(https?://[^""]+)""").Groups[1].Value; if (real.Length > 0) u = WebUtility.HtmlDecode(real); if (u.StartsWith("/link?", StringComparison.Ordinal)) u = "https://www.sogou.com" + u; if (!Public(u) || ad.IsMatch(u)) continue; string t = Bare(m.Groups["t"].Value), said = Bare(Rid(rest, " ", "style")); if (t.Length > 0) o.Add(new Page { Title = t, Url = u, Said = Scene.Cut(said, 300) });
+                string u = WebUtility.HtmlDecode(m.Groups["u"].Value), real = Regex.Match(m.Groups["a"].Value + " " + m.Groups["b"].Value, @"data-(?:mdurl|url)=""(https?://[^""]+)""").Groups[1].Value; if (real.Length > 0) u = WebUtility.HtmlDecode(real); if (u.StartsWith("/link?", StringComparison.Ordinal)) u = "https://www.sogou.com" + u; if (!Public(u) || ad.IsMatch(u) || paid.IsMatch(rest)) continue; string t = Bare(m.Groups["t"].Value), said = Bare(Rid(rest, " ", "style")); if (t.Length > 0) o.Add(new Page { Title = t, Url = u, Said = Scene.Cut(said, 300) });
             }
             return o;
         }
@@ -131,7 +136,7 @@ namespace Yanzi
             using (var c = CancellationTokenSource.CreateLinkedTokenSource(stop))
             {
                 var got = list.Select(p => Task.Run(() => At(p.Url, c.Token))).ToArray(); try { Task.WaitAll(got, ms, stop); } catch (AggregateException) { } c.Cancel(); foreach (var g in got) g.ContinueWith(x => { var ignore = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                var o = new List<Page>(); for (int i = 0; i < got.Length; i++) { var p = got[i].Status == TaskStatus.RanToCompletion ? got[i].Result : null; if (p == null) continue; int cut = p.Text.IndexOf(Body.linked9, StringComparison.Ordinal); string t = cut < 0 ? p.Text : p.Text.Substring(0, cut); if (t.Length >= 160) o.Add(new Page { Title = p.Title.Length > 0 ? p.Title : list[i].Title, Url = p.Url, Said = list[i].Said, Text = Near(t, what, letters) }); } return o;
+                var o = new List<Page>(); for (int i = 0; i < got.Length; i++) { var p = got[i].Status == TaskStatus.RanToCompletion ? got[i].Result : null; if (p == null) continue; int cut = p.Text.IndexOf(Body.linked9, StringComparison.Ordinal); string t = cut < 0 ? p.Text : p.Text.Substring(0, cut); if (t.Length >= 160) o.Add(new Page { Title = p.Title.Length > 0 ? p.Title : list[i].Title, Url = p.Url, Said = list[i].Said, Text = Near(t, what, letters), Flaw = Vet.Flaw(t) }); } return o;
             }
         }
 
@@ -145,10 +150,10 @@ namespace Yanzi
                 Action read = () => { for (int i = 0; i < 3; i++) if (said[i] == null && ask[i].IsCompleted) said[i] = Found(Quiet(ask[i]), form[i]); }; for (long t = Clock.Ms; Clock.Ms - t < 7000; Thread.Sleep(20)) { read(); if (said.All(x => x != null) || Clock.Ms - t > 1500 && said.Any(x => x != null && x.Count >= 4) || Clock.Ms - t > 3500 && said.Any(x => x != null && x.Count > 0)) break; } step("asked");
                 Func<Page, double> fits = p => Fits(what, p.Title + p.Said);
                 var all = new List<Page>(); for (int i = 0; i < 12; i++) foreach (var x in said) if (x != null && i < x.Count) all.Add(x[i]); var best = all.Select((p, i) => new { p, v = fits(p) - i * 0.02 }).Where(x => fits(x.p) >= 0.34).OrderByDescending(x => x.v).Select(x => x.p).GroupBy(p => p.Title.Length > 12 ? p.Title.Substring(0, 12) : p.Title).Select(g => g.First()).Take(each + 3).ToList(); if (best.Count == 0) best = all.Where(p => fits(p) >= 0.2).Take(each).ToList();       // what has nothing to do with it is worse than nothing
-                var got = best.Select(p => Get(p.Url, c.Token)).ToArray(); long t0 = Clock.Ms; while (Clock.Ms - t0 < 4200 && got.Count(g => g.IsCompleted) < got.Length && (Clock.Ms - t0 < 1600 || got.Count(g => Quiet(g) != null) < each)) Thread.Sleep(25); step("fetched");
-                for (int i = 0; i < best.Count; i++) { string html = Quiet(got[i]); if (html == null) continue; best[i].Url = got[i].Result.Key; var jump = html.Length < 3000 ? Regex.Match(html, @"(?:location(?:\.href)?\s*=\s*|location\.replace\(\s*|url=['""]?)['""]?(https?://[^'"" >]+)", RegexOptions.IgnoreCase) : Match.Empty; if (jump.Success && Public(jump.Groups[1].Value)) { var then = Get(jump.Groups[1].Value, c.Token); try { then.Wait(2500); } catch (AggregateException) { } string real = Quiet(then); if (real != null) { best[i].Url = then.Result.Key; html = real; } } string text = Words(html); if (text.Length >= 160) best[i].Text = Near(text, what, letters); step(best[i].Host); }
+                var asked = best.Select(p => p.Url).ToArray(); var got = best.Select(p => Get(p.Url, c.Token)).ToArray(); long t0 = Clock.Ms; while (Clock.Ms - t0 < 4200 && got.Count(g => g.IsCompleted) < got.Length && (Clock.Ms - t0 < 1600 || got.Count(g => Quiet(g) != null) < each)) Thread.Sleep(25); step("fetched");
+                for (int i = 0; i < best.Count; i++) { string html = Quiet(got[i]); if (html == null) continue; best[i].Url = got[i].Result.Key; var jump = html.Length < 3000 ? Regex.Match(html, @"(?:location(?:\.href)?\s*=\s*|location\.replace\(\s*|url=['""]?)['""]?(https?://[^'"" >]+)", RegexOptions.IgnoreCase) : Match.Empty; if (jump.Success && Public(jump.Groups[1].Value)) { var then = Get(jump.Groups[1].Value, c.Token); try { then.Wait(2500); } catch (AggregateException) { } string real = Quiet(then); if (real != null) { best[i].Url = then.Result.Key; html = real; } } string text = Words(html); if (text.Length >= 160) { best[i].Text = Near(text, what, letters); best[i].Flaw = Vet.Flaw(text, Buttons(html)); Vet.Keep(best[i].Title, text, Buttons(html), best[i].Url, asked[i]); } step(best[i].Host); }
                 c.Cancel(); step("closed"); foreach (var g in got.Concat(ask)) g.ContinueWith(x => { var ignore = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                return best.Where(p => p.Text.Length > 0 || p.Said.Length > 20).OrderByDescending(p => p.Text.Length > 0).GroupBy(p => p.Url).Select(g => g.First()).Take(each).ToList();
+                return best.Where(p => p.Text.Length > 0 || p.Said.Length > 20).OrderByDescending(p => p.Text.Length > 0 && p.Flaw == null).ThenByDescending(p => p.Text.Length > 0).GroupBy(p => p.Url).Select(g => g.First()).Take(each).ToList();
             }
         }
 
@@ -178,7 +183,7 @@ namespace Yanzi
 
         public static Page At(string url, CancellationToken stop)
         {
-            if (!Public(url)) return null; var tube = Tube.Of(url, stop); if (tube != null) return tube; var g = Get(url, stop); try { g.Wait(8000); } catch (AggregateException) { } string html = Quiet(g); if (g.Status != TaskStatus.RanToCompletion && !stop.IsCancellationRequested) silent[new Uri(url).Host] = Clock.Ms; if (html == null) return null; string t = Words(html); if (t.Length < 300) return null; if (html.TrimStart().StartsWith("<", StringComparison.Ordinal)) t = Scene.Cut(t, 16000) + Doors(html, g.Result.Key, 60); var m = Regex.Match(html, @"(?is)<title[^>]*>(.*?)</title>"); return new Page { Title = Bare(m.Groups[1].Value), Url = g.Result.Key, Text = t };
+            if (!Public(url)) return null; var tube = Tube.Of(url, stop); if (tube != null) { Vet.Keep(tube.Title, tube.Text, null, url, tube.Url); return tube; } var g = Get(url, stop); try { g.Wait(8000); } catch (AggregateException) { } string html = Quiet(g); if (g.Status != TaskStatus.RanToCompletion && !stop.IsCancellationRequested) silent[new Uri(url).Host] = Clock.Ms; if (html == null) return null; string t = Words(html); if (t.Length < 300) return null; if (html.TrimStart().StartsWith("<", StringComparison.Ordinal)) t = Scene.Cut(t, 16000) + Doors(html, g.Result.Key, 60); var m = Regex.Match(html, @"(?is)<title[^>]*>(.*?)</title>"); string on = Buttons(html); Vet.Keep(Bare(m.Groups[1].Value), t, on, url, g.Result.Key); return new Page { Title = Bare(m.Groups[1].Value), Url = g.Result.Key, Text = t, Flaw = Vet.Flaw(t, on) };
         }
     }
 }

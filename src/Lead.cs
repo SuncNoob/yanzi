@@ -14,7 +14,7 @@ namespace Yanzi
     sealed class Lead
     {
         public readonly Desk Desk; public Brain Brain; public int MostSeconds; public bool Loud; public Func<string, string> AskPerson;
-        public Action<Job, string> Say = delegate { }, Taken = delegate { }, Tell = delegate { }; public Action<Job, Ending> Ended = delegate { }; public Func<Job, Pilot, Query, string> Pose;
+        public Action<Job, string> Say = delegate { }, Taken = delegate { }, Tell = delegate { }; public Action<Job, Ending> Ended = delegate { }; public Func<Job, Pilot, Query, string> Pose; public Func<System.Drawing.Rectangle> Card;
         public readonly List<string> After = new List<string>();       // wishes that can wait until this is done
         readonly Apps apps; readonly Routes ways; readonly Action<Action> on; readonly string folder; Task<Eye> warm;
         public Lead(Desk desk, Apps apps, Routes ways, string folder, Action<Action> on) { Desk = desk; this.apps = apps; this.ways = ways; this.folder = folder; this.on = on; }
@@ -87,7 +87,7 @@ namespace Yanzi
             long seen = Clock.Ms; var others = Desk.Resting().Where(x => x != j && x.Pilot != null).Select(x => x.Pilot).ToList(); var own = Open(); var reader = new Reader(); var body = new Body(own, reader, apps); body.Welcome(from); var log = new Log(Path.Combine(folder, "runs"), Loud); var old = j.Book; if (pressed > 0) log.Add("seen", "", "ms", seen - pressed);       // by now the bird has said that it was heard
             var p = new Pilot(own, reader, body, Brain, log) { MostSeconds = MostSeconds, Ways = about != null || carry ? null : ways, Onward = carry && old != null, Pressed = pressed, Marks = marks, Behind = behind, Recent = Desk.Brief(about ?? j), Recall = Desk.Record, AskPerson = AskPerson };
             if (carry) p.Carry(j, words); else if (about != null) p.After(about); j.Pilot = p; j.Eye = own; Desk.Start(j);
-            p.Say = w => on(() => { if (Now == j) Say(j, w); }); p.Taken = w => on(() => { j.Meant = w; if (Now == j) Taken(j, w); }); p.Tell = l => on(() => { if (Now == j) Tell(j, l); }); if (Pose != null) p.Pose = q => Pose(j, p, q); string goal = j.Wish;
+            p.Say = w => on(() => { if (Now == j) Say(j, w); }); p.Taken = w => on(() => { j.Meant = w; if (Now == j) Taken(j, w); }); p.Tell = l => on(() => { if (Now == j) Tell(j, l); }); if (Pose != null) p.Pose = q => Pose(j, p, q); p.Card = Card; string goal = j.Wish;
             Task.Run(() =>
             {
                 Ending e = null; try { foreach (var o in others) o.Still(3000); if (carry && old != null) Undo.Open = old; Front(from); Person.Forget(); e = p.Run(goal); }

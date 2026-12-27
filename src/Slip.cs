@@ -8,6 +8,7 @@ using System.Drawing.Text;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace Yanzi
@@ -18,8 +19,8 @@ namespace Yanzi
     /// </summary>
     sealed class Slip : Layer
     {
-        public enum Part { Head, Point, Plain, Quote, Mark, Files, Choices, Next, Foot, Line, Picture }
-        sealed class Piece { public Part Kind; public string Text = ""; public string[] Several = new string[0]; public Bitmap Image; }
+        public enum Part { Head, Point, Plain, Quote, Mark, Files, Choices, Next, Foot, Line, Picture, Link }
+        sealed class Piece { public Part Kind; public string Text = ""; public string[] Several = new string[0]; public Bitmap Image; public List<string> Links = new List<string>(); public string Copied { get { return Text + string.Concat(Links.Select(u => (Text.Length > 0 ? " " : "") + u)); } } }
         sealed class Spot { public Rectangle At; public string Text = ""; public Part Kind; public int Number; public string File; }
 
         static readonly Color grey = Color.FromArgb(118, 118, 128), faint = Color.FromArgb(245, 245, 247), hair = Color.FromArgb(224, 224, 229), blue = Color.FromArgb(29, 79, 227);
@@ -30,7 +31,7 @@ namespace Yanzi
         public event Action<string> Unpicked;               // a file that was handed over is taken back
         public Rectangle LineAt { get; private set; }       // where the line to type in goes, on the screen
         public bool Asking { get; private set; } public bool Open9 { get { return Visible; } }
-        public Func<bool> Undoable = () => false; public string Words { get { return string.Join("\n", pieces.Where(p => p.Kind == Part.Head || p.Kind == Part.Point || p.Kind == Part.Plain || p.Kind == Part.Quote).Select(p => p.Kind == Part.Point ? (p.Several.Length > 0 && p.Several[0].Length > 0 ? p.Several[0] + ". " : "- ") + p.Text : p.Text)); } }
+        public Func<bool> Undoable = () => false; public string Words { get { return string.Join("\n", pieces.Where(p => p.Kind == Part.Head || p.Kind == Part.Point || p.Kind == Part.Plain || p.Kind == Part.Quote).Select(p => p.Kind == Part.Point ? (p.Several.Length > 0 && p.Several[0].Length > 0 ? p.Several[0] + ". " : "- ") + p.Copied : p.Copied)); } }
 
         public Slip() { AccessibleName = "燕子"; pace.Tick += delegate { Step(); }; }
 
@@ -57,8 +58,17 @@ namespace Yanzi
         public void Tell(string line)
         {
             string t = line.Trim(); if (t.Length == 0) { loose = true; return; } var q = quoted.Match(t); if (q.Success) { string w = q.Groups[1].Value.Trim(); var before = pieces.LastOrDefault(); if (before != null && before.Kind == Part.Quote && !loose) before.Text += "\n" + w; else if (w.Length > 0) Add(Part.Quote, w); loose = false; return; }
-            loose = false; if (pieces.All(p => p.Kind != Part.Head)) { Add(Part.Head, t.TrimEnd('：', ':')); return; } var m = point.Match(t); if (m.Success) { Add(Part.Point, m.Groups["t"].Value, m.Groups["n"].Value); return; } Add(Part.Plain, t);
+            var links = new List<string>(); t = Parted(t, links); loose = false; if (pieces.All(p => p.Kind != Part.Head)) Add(Part.Head, t.TrimEnd('：', ':')); else { var m = point.Match(t); if (m.Success) Add(Part.Point, m.Groups["t"].Value, m.Groups["n"].Value); else Add(Part.Plain, Regex.IsMatch(t, @"^[-*•·]\s*$") ? "" : t); } pieces[pieces.Count - 1].Links = links;
         }
+        static readonly Regex link = new Regex(@"(?:\[(?<n>[^\]\n]{1,120})\]\()?(?<u>https?://[^\s，。；、！（）「」《》【】)\]>""“”]+)\)?", RegexOptions.IgnoreCase);
+        /// <summary>A line without the addresses in it. They are no reading matter: each becomes something that can be pressed, below the words it belongs to. An address in the middle of a sentence leaves its name behind.</summary>
+        internal static string Parted(string t, List<string> links)
+        {
+            t = link.Replace(t, m => { string u = m.Groups["u"].Value.TrimEnd('.', ',', ';', ':', '!', '?', '\''); if (links.Count < 6 && !links.Contains(u)) links.Add(u); if (m.Groups["n"].Success) return m.Groups["n"].Value; string after = t.Substring(m.Index + m.Length); return Regex.Replace(after.Split(new[] { "http" }, StringSplitOptions.None)[0], @"[\W\d_]+", "").Length >= 2 ? Host(u) : ""; });
+            return links.Count == 0 ? t : Regex.Replace(Regex.Replace(t, @"[（(]\s*[）)]", ""), @"[\s：:，,、；;—–→|]+$", "").Trim();
+        }
+        static string Host(string url) { Uri u; return Uri.TryCreate(url, UriKind.Absolute, out u) ? Regex.Replace(u.Host, @"^www\.", "") : url; }
+        readonly HashSet<string> gone = new HashSet<string>();       // links that have been pressed
         bool loose; static readonly System.Text.RegularExpressions.Regex quoted = new System.Text.RegularExpressions.Regex(@"^[>＞]\s?(.*)$"), point = new System.Text.RegularExpressions.Regex(@"^(?:[-*•·]|(?<n>\d{1,2})[.、)）])\s*(?<t>.+)$");
         /// <summary>One more thing to say, after everything else but before the line to type in. The last such words are replaced.</summary>
         public void Last(string words) { pieces.RemoveAll(p => p.Kind == Part.Plain && p.Several.Length > 0 && p.Several[0] == "later"); int at = pieces.FindIndex(p => p.Kind == Part.Line); pieces.Insert(at < 0 ? pieces.Count : at, new Piece { Kind = Part.Plain, Text = words, Several = new[] { "later" } }); }
@@ -107,7 +117,7 @@ namespace Yanzi
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; g.PixelOffsetMode = PixelOffsetMode.HighQuality; spots.Clear(); int x = Px(Pad), room = width - 2 * x, y = Px(20); float thin = 1.15f * k; Part? last = null;
             using (var head = Type(17, true)) using (var body = Type(14)) using (var small = Type(13)) foreach (var p in pieces)
                 {
-                    switch (p.Kind)
+                    int top = y; switch (p.Kind)
                     {
                         case Part.Head: { int from = x; if (trouble) { if (real) using (var b = new SolidBrush(Red)) g.FillEllipse(b, x, y + Px(9.5), Px(8), Px(8)); from += Px(16); } y = Write(g, real, p.Text, head, Ink, from, y, room - (from - x), 27); break; }
                         case Part.Point: { y += Px(last == Part.Head ? 8 : 5); string n = p.Several.Length > 0 ? p.Several[0] : ""; int off = Px(n.Length > 0 ? 22 : 16); if (real) using (var b = new SolidBrush(blue)) if (n.Length > 0) g.DrawString(n, body, b, x, y + (Px(23) - body.GetHeight(g)) / 2, tight); else g.FillEllipse(b, x + Px(1), y + Px(9.5), Px(5), Px(5)); y = Write(g, real, p.Text, body, Ink, x + off, y, room - off, 23); break; }
@@ -141,9 +151,22 @@ namespace Yanzi
                                 if (ears) { var m = new Rectangle(x + room - Px(32), y + (h - Px(32)) / 2, Px(32), Px(32)); bool on = over != null && over.Text == "说话"; if (real) { if (on) Pill(g, m, 16 * k, faint, null, thin); Mic(g, m); } spots.Add(new Spot { At = m, Kind = Part.Line, Text = "说话" }); } y += h - Px(20); break;
                             }
                     }
+                    if (p.Links.Count > 0) y = Doors(g, real, p, small, top, x + (p.Kind == Part.Point ? Px(p.Several.Length > 0 && p.Several[0].Length > 0 ? 22 : 16) : 0), y);
                     last = p.Kind;
                 }
             return y + Px(20);
+        }
+
+        /// <summary>Where the words above lead: the name of the site and a small arrow. The whole width can be pressed, and the words themselves when they lead to one place only, so that nobody has to aim.</summary>
+        int Doors(Graphics g, bool real, Piece p, Font small, int top, int x, int y)
+        {
+            foreach (var u in p.Links)
+            {
+                int h = Px(24), n = spots.Count; string name = Host(u); bool on = over != null && over.Kind == Part.Link && over.File == u && over.Text == p.Text; var c = gone.Contains(u) && !on ? grey : blue; int most = width - Px(Pad) - x - Px(20); while (name.Length > 4 && Long(g, name, small) > most) name = name.TrimEnd('…').Substring(0, name.TrimEnd('…').Length - 1) + "…"; int w = (int)Math.Ceiling(Long(g, name, small));
+                if (real) { using (var ink = new SolidBrush(c)) g.DrawString(name, small, ink, x, y + (h - small.GetHeight(g)) / 2, tight); using (var pen = new Pen(c, 1.15f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round }) { float ax = x + w + 6 * k, ay = y + h / 2f + 3.5f * k, d = 7 * k; g.DrawLine(pen, ax, ay, ax + d, ay - d); g.DrawLines(pen, new[] { new PointF(ax + d - 5 * k, ay - d), new PointF(ax + d, ay - d), new PointF(ax + d, ay - d + 5 * k) }); if (on) g.DrawLine(pen, x, y + h / 2f + small.GetHeight(g) / 2, x + w, y + h / 2f + small.GetHeight(g) / 2); } }
+                spots.Add(new Spot { At = p.Links.Count == 1 ? new Rectangle(Px(Pad), top, width - 2 * Px(Pad), y + h - top) : new Rectangle(x - Px(4), y, width - Px(Pad) - x + Px(4), h), Kind = Part.Link, Text = p.Text, File = u, Number = n }); y += h;
+            }
+            return y;
         }
 
         void Mic(Graphics g, Rectangle at)
@@ -165,6 +188,8 @@ namespace Yanzi
             int gap = Px(30), h = Math.Min(full, Most()); right = aim.Right + gap + width < s.Right; bool leftish = !right && aim.X - gap - width > s.X; int x = right ? aim.Right + gap : leftish ? aim.X - gap - width : Math.Max(s.X + Px(12), Math.Min(aim.X, s.Right - width - Px(12))), y = right || leftish ? aim.Y + Math.Min(aim.Height / 2, Px(18)) : aim.Bottom + Px(Hill + 12); if (!right && !leftish && y + h > s.Bottom) y = aim.Y - h - Px(14);
             y = Math.Max(s.Y + Px(Hill + 4), Math.Min(y, s.Bottom - h - Px(12))); return new Rectangle(x, y, width, high);
         }
+        /// <summary>Where the card with an answer is going to stand, as high as it can get.</summary>
+        public Rectangle Usual(Rectangle from) { float z = Scale(this); var s = Screen.FromRectangle(from).WorkingArea; int w = (int)(Wide * z), edge = (int)(12 * z), high = Math.Min((int)(620 * z), s.Height - (int)(70 * z)), left = Math.Max(s.X + edge, Math.Min(from.X - (int)(20 * z), s.Right - w - edge)); return new Rectangle(left, Math.Min(from.Y, s.Bottom) - (int)(10 * z) - high, w, high); }
         /// <summary>Where the bird comes down when it flies to this card.</summary>
         public Point Landing() { using (var b = new Bitmap(4, 4)) using (var g = Graphics.FromImage(b)) full = Draw(g, false); var r = Place(Px(8)); return new Point(r.X + Px(20), r.Y - Px(35)); }
         public int BirdSize { get { return Px(44); } }
@@ -201,7 +226,7 @@ namespace Yanzi
         }
         sealed class Place1 : AccessibleObject
         {
-            readonly Slip slip; readonly AccessibleObject whole; readonly Spot spot; public Place1(Slip s, AccessibleObject w, Spot p) { slip = s; whole = w; spot = p; } public override string Name { get { return spot.Text == "写" ? slip.pieces.Where(p => p.Kind == Part.Line).Select(p => p.Text).FirstOrDefault() ?? spot.Text : spot.Text; } set { } } public override AccessibleObject Parent { get { return whole; } } public override AccessibleRole Role { get { return AccessibleRole.PushButton; } } public override AccessibleStates State { get { return AccessibleStates.Focusable; } }
+            readonly Slip slip; readonly AccessibleObject whole; readonly Spot spot; public Place1(Slip s, AccessibleObject w, Spot p) { slip = s; whole = w; spot = p; } public override string Name { get { return spot.Kind == Part.Link ? "打开 " + (spot.Text.Length > 0 ? spot.Text + "，" : "") + Host(spot.File) : spot.Text == "写" ? slip.pieces.Where(p => p.Kind == Part.Line).Select(p => p.Text).FirstOrDefault() ?? spot.Text : spot.Text; } set { } } public override AccessibleObject Parent { get { return whole; } } public override AccessibleRole Role { get { return AccessibleRole.PushButton; } } public override AccessibleStates State { get { return AccessibleStates.Focusable; } }
             public override Rectangle Bounds { get { var r = spot.At; var o = slip.origin; r.Offset(o.X, o.Y - slip.scroll); return r; } } public override string DefaultAction { get { return "按"; } } public override void DoDefaultAction() { slip.Press(spot); }
         }
 
@@ -209,18 +234,19 @@ namespace Yanzi
         Spot Under(Point screen) { var p = new Point(screen.X - origin.X, screen.Y - origin.Y); if (p.Y < 0) return p.X > Px(14) && p.X < Px(70) ? new Spot { Text = "关" } : null; if (p.X > width - Px(34) && p.Y < Px(34) && pieces.Any(x => x.Kind == Part.Head)) return new Spot { Text = "关" }; p.Y += scroll; return spots.LastOrDefault(s => s.At.Contains(p)); }
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (!Visible) return; var p = Cursor.Position; if (held != null && held.File != null && (Math.Abs(p.X - pressed.X) > 6 || Math.Abs(p.Y - pressed.Y) > 6)) { var f = held.File; held = null; if (File.Exists(f) || Directory.Exists(f)) { var d = new DataObject(); d.SetFileDropList(new StringCollection { f }); Ours = true; try { DoDragDrop(d, DragDropEffects.Copy | DragDropEffects.Link); } finally { Ours = false; } } return; }       // the file is taken right off the card
-            var was = over; over = Under(p); Cursor = over == null ? Cursors.Default : over.Kind == Part.Line && over.Text == "写" ? Cursors.IBeam : Cursors.Hand; if ((was == null) != (over == null) || was != null && over != null && (was.Text != over.Text || was.Kind != over.Kind || was.Number != over.Number)) Lay();
+            if (!Visible) return; var p = Cursor.Position; if (held != null && held.File != null && held.Kind != Part.Link && (Math.Abs(p.X - pressed.X) > 6 || Math.Abs(p.Y - pressed.Y) > 6)) { var f = held.File; held = null; if (File.Exists(f) || Directory.Exists(f)) { var d = new DataObject(); d.SetFileDropList(new StringCollection { f }); Ours = true; try { DoDragDrop(d, DragDropEffects.Copy | DragDropEffects.Link); } finally { Ours = false; } } return; }       // the file is taken right off the card
+            var was = over; over = Under(p); Cursor = over == null ? Cursors.Default : over.Kind == Part.Line && over.Text == "写" ? Cursors.IBeam : Cursors.Hand; if ((was == null) != (over == null) || was != null && over != null && (was.Text != over.Text || was.Kind != over.Kind || was.File != over.File || was.Number != over.Number)) Lay();
         }
         protected override void OnMouseLeave(EventArgs e) { if (over != null) { over = null; if (Visible) Lay(); } }       // a card that has gone does not come back, empty, because the mouse has left it
         protected override void OnMouseDown(MouseEventArgs e) { pressed = Cursor.Position; held = Under(pressed); }
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            var s = held; held = null; if (s == null || e.Button != MouseButtons.Left) return; var now = Under(Cursor.Position); if (now == null || now.Text != s.Text || now.Kind != s.Kind) return; Press(s);
+            var s = held; held = null; if (s == null || e.Button != MouseButtons.Left) return; var now = Under(Cursor.Position); if (now == null || now.Text != s.Text || now.Kind != s.Kind || now.File != s.File) return; Press(s);
         }
 
         void Press(Spot s)
         {
+            if (s.Kind == Part.Link) { Uri u; if (Uri.TryCreate(s.File, UriKind.Absolute, out u) && (u.Scheme == "http" || u.Scheme == "https")) try { using (System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true })) { } gone.Add(s.File); Lay(); } catch (System.ComponentModel.Win32Exception) { } return; }
             if (s.Kind == Part.Choices || s.Kind == Part.Next) { var f = Chosen; if (f != null) f(s.Text); } else if (s.Kind == Part.Files) { if (picking) { var f = Unpicked; if (f != null) f(s.File); } else try { System.Diagnostics.Process.Start(s.File); } catch (System.ComponentModel.Win32Exception) { } catch (FileNotFoundException) { } } else if (s.Kind == Part.Quote) { Copy(s.Text); copied = s.Text; Lay(); } else { if (s.Text == "复制") { Copy(Words); copied = ""; Lay(); return; } var f = Clicked; if (f != null) f(s.Text); }
         }
         public bool picking;      // the files on it are ones that were handed over: a press takes one off again

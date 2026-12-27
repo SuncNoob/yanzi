@@ -32,7 +32,9 @@ end
 - 式子都写在 $ 里，用 LaTeX。每个算出来的结果写一行 验 字母=值: 要成立的式子，程序真的去算，错了会退给你，他看不到。只写数、字母和运算，写不成算式的话不用验。
 - 图 只有几何题和函数题才画，应用题、概率题不硬画。一行里用分号隔开，行首一定写 图：函数 式子 从 a 到 b；点 A 1,0；线 A B；虚线 A B；向量 A B；三角形 A B C；多边形 A B C D；圆 O 3；角 A B C 60°；直角 A B C；标 A B 5 cm；涂 A B C；竖线 x=2；横线 y=1；坐标系。垂足、中点、交点不用自己算：点 H 垂足 C A B（C 到 AB）；点 M 中点 A B；点 P 交点 A B C D。前面步骤画过的后面还在，新画的自动变红。几何题一定画图，圆心也先写 点 O 0,0，点的坐标要和题目的长度、角度对得上。
 - 讲稿里不写代码。要试选项、数个数、找配对，先单独写 js，看到结果再写 lesson。「只有这个满足」这类话，别的都试过才能写。
-- 题是你找来的或你出的，他没见过：第 1 步标题写 题目，把原题写全，已知什么、问什么、选项都在，末尾写出处；这一步可以超过 80 个字。
+- 题是你出的，他没见过：第 1 步标题写 题目，把原题写全，已知什么、问什么、选项都在，末尾写出处；这一步可以超过 80 个字。
+- 题是从网上找的：先把题解完、验完，再 show 那一页 到 「题目开头那一句」，原题就在他眼前，不用再抄；第 1 步加一行 框 「题目开头那几个字」。
+- 讲稿是写好了给他看的，不许边写边想（「等等」「换个思路」「这样不行」）。没解出来就先写 想 … end 或 js 把它解完、验完，再写 lesson，只写走得通的那一条路。
 - 要指着屏幕上的原题讲，在那一步写 圈 「题里的字」 或 线 「题里的字」 几个字。
 - 他要的是讲懂，不是代写：最后一步出一道同类的小题问他（问、提示、答案 各一行），答案也写一行 验。他只要答案时才直接 答：。
 - 他中途问为什么，程序会把他的话交给你：只针对那一处再写一个短的 lesson，一到两步，讲完自动接回原来的下一步。
@@ -42,7 +44,7 @@ end
         /// <summary>Whether it is asked to play. The address of a game that is only to be photographed or read is no such wish.</summary>
         internal static bool Playing10(string w) { string rest = site10.Replace(w, " "); return playing10.IsMatch(rest) || playing10.IsMatch(w) && (plays10.IsMatch(rest) || !shot10.IsMatch(w) && !kept9.IsMatch(rest)); }
         /// <summary>To be shown, explained or played, and no other place is named: then what stands in front of him is meant.</summary>
-        internal static bool Before10(string w) { return w.IndexOf("://", StringComparison.Ordinal) < 0 && Paper.Named(w).Count == 0 && (hands10.IsMatch(w) || marking10.IsMatch(w) || Regex.IsMatch(w, "这一?[页盘局屏题步]|这道|这里|眼前")); }
+        internal static bool Before10(string w) { return w.IndexOf("://", StringComparison.Ordinal) < 0 && Paper.Named(w).Count == 0 && (hands10.IsMatch(w) || marking10.IsMatch(w) || Regex.IsMatch(w, "这一?[页盘局屏题步]|这几[家款]|这道|这里|眼前")); }
         static readonly Regex sums10 = new Regex(@"[a-zA-Zαθ]\s*(?:\^|[²³])|(?<![A-Za-z])[xyn]\s*[=＝<>≤≥]|[=＝]\s*0(?![\d.])|\d\s*[×÷]\s*\d|概率|几分之|分数|面积|体积|周长|圆[心周]|半径|斜边|直角|夹角|函数|导数|求导|极[值限]|单调区间|积分|数列|向量|矩阵|行列式|不等式|因式|因数|倍数|质数|鸡兔|骰子|排列组合|方差|根号|平方根|立方|对数|正弦|余弦|勾股|证明题?|应用题|奥数|[初高][中一二三]|[一二三四五六]年级|小学"), wonder10 = new Regex("讲|教|解释|为什么|为啥|怎么[解算求做证来得拆]|看不懂|没懂|不懂|不会|辅导");
         /// <summary>What a mark in a lesson was to say, as a line of words. Null when it was only to point.</summary>
         static string Lost10(string sign) { var m = Regex.Match(sign ?? "", "^\\S{1,3}\\s*(?:\\d+\\s*)?[「\"](?<a>[^」\"]+)[」\"]\\s*(?<b>\\S.*)$"); return m.Success ? m.Groups["a"].Value.Trim() + "：" + m.Groups["b"].Value.Trim() : null; }
@@ -146,7 +148,7 @@ end
         // ---- an explanation in steps ----
         static readonly Regex lessons9 = new Regex(@"^(?:lesson|讲题|讲解)\s*[：:]?\s*(?<w>.*)$", RegexOptions.IgnoreCase), on9 = new Regex(@"^(?:下一步|继续|接着讲?|往下讲?|懂了|明白了?|嗯+|好的?|ok|知道了|会了|next)[。.!！~]*$", RegexOptions.IgnoreCase), back9 = new Regex("^(?:上一步|退回去?|回去|前一步|再看一遍上一步)[。.!！~]*$"), wonders9 = new Regex(@"为什么|为啥|怎么|什么意思|哪来|不懂|没懂|不会|不明白|没明白|看不懂|讲讲|解释|[?？]$|吗$|呢$"); List<Lesson.Page> rest9; int unsaid9, faults9;
 
-        const string unposed10 = "他没见过这道题，还没有给他看：第 1 步要把原题写全，标题写 题目，已知什么、问什么、有选项的把选项都写上，末尾写出处（哪年哪张卷子，自己出的就写自己出的）。整篇重写一遍"; bool posed10;
+        const string unposed10 = "他没见过这道题，还没有给他看：第 1 步要把原题写全，标题写 题目，已知什么、问什么、有选项的把选项都写上，末尾写出处（哪年哪张卷子，自己出的就写自己出的）。整篇重写一遍"; bool posed10, unshown10;
         static readonly Regex finds10 = new Regex("(?:找|搜|查|挑|选|出|来|整|弄)(?:[一二两三几]|个|些|点)?[道个套]?[^，。！？：:这那]{0,14}题(?!.{0,3}[：:])|讲(?:解|讲)?[一两几][道个][^，。！？：:这那]{0,14}题(?!.{0,3}[：:])");
         /// <summary>Whether the problem is still to be found or made up. Then he does not know it.</summary>
         internal static bool Finds10(string wish) { return finds10.IsMatch(wish ?? ""); }
@@ -157,6 +159,8 @@ end
         {
             if (!told10 && !lines.Any(x => x.TrimStart().StartsWith("#", StringComparison.Ordinal))) { told10 = true; throw new Miss("还没有给他看：没有分步。照下面的写法整篇重写一遍\n" + lessonHow10); } List<string> rest; var codes = Lesson.Codes(lines, out rest); Lesson l = null; string odd = null; try { l = Lesson.Of(name, rest, faults9 > 0); } catch (Miss x) { if (codes.Count == 0) { faults9++; throw; } odd = x.Message; }
             if (codes.Count > 0) { var texts = new Dictionary<string, string>(); lock (stocks) foreach (var s in stocks) texts[s.Name] = s.Text; throw new Miss("讲稿里夹着 " + codes.Count + " 段代码，他看不懂，还没有给他看。程序替你跑了：\n" + string.Join("\n", codes.Take(5).Select((c, i) => "  第 " + (i + 1) + " 段 → " + Reckoned10(c, texts))) + "\n整篇重写：只写给人看的话，不要有代码。你写的结论和跑出来的对不上，就以跑出来的为准，把道理重新想清楚" + (odd == null ? "" : "\n" + odd) + (!Finds10(Wished9) || Lesson.Posed(rest) ? "" : "\n" + unposed10)); }
+            string mused11 = Muses11(rest); if (mused11 != null && faults9 < 3) { faults9++; throw new Miss("讲稿里有你自己边想边改的话：「" + mused11 + "」，还没有给他看。先写 想 … end 或 js 把题解完、验完，再把整篇重写一遍，只写走得通的那一条路"); }
+            if (!unshown10 && shown11.Count == 0 && opened9 == null && Finds10(wished9) && Sees11(wished9) && Regex.IsMatch(wished9, "找|搜|查|挑|选")) { unshown10 = true; throw new Miss("他要的是找来的题，还没有给他看原题，讲稿先不放。先 show 那一页 到 「题目开头那一句」，再写 lesson；真找不到读得全的，就自己出一道，第 1 步把题写全，标题写 题目，末尾写明是自己出的"); }
             if (!posed10 && Finds10(Wished9) && !Lesson.Posed(rest)) { posed10 = true; throw new Miss(unposed10); } if (l.Sums && l.Held == 0 && unsaid9++ < 1) throw new Miss("讲稿里有算式，却一处都没有验过" + (l.Unread.Count > 0 ? "（" + l.Unread[0] + "）" : "") + "。每个结果加一行 验 x=3: 2x+1=7（冒号前写字母的值，后面写要成立的式子），程序替你算，对了才给他看。整篇重写一遍"); int first = 0; if (rest9 != null) { l.Pages.AddRange(rest9); rest9 = null; }
             faults9 = 0; foreach (var x in l.Unread) log.Add("unread", x); log.Add("lesson", l.Name, "pages", l.Pages.Count, "held", l.Held); int k = first, wrong = 0; string lead = null; while (true)
             {
